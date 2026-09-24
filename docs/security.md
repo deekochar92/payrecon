@@ -1,0 +1,64 @@
+# payrecon: security and data handling
+
+*Draft for the owner (roadmap 4.5). Describes the product as it is today (M1). Items marked "later" name the roadmap step that changes them. Fill the bracketed company details before sending to a prospect.*
+
+## In one paragraph
+
+payrecon reconciles PSP payouts (Stripe, Mollie, Adyen) against the bank statement and the ledger. Today it runs on the customer's own computer, on files the customer already has. No file is uploaded anywhere. The hosted page at [demo URL] is a demonstration on generated data with no upload and no storage. When a month has to leave the customer's machine, it leaves as an anonymised bundle in which every name is gone and every reference is a keyed hash. The anonymised bundle reconciles to the same cent as the original.
+
+## Where the data is
+
+| Mode | What runs | Where the files are | What is stored |
+| --- | --- | --- | --- |
+| Local run (`payrecon serve` or the command line) | The engine, on the customer's machine | The customer's disk only | A run folder (`payrecon_runs/<id>/`) with the inputs, the report, the proposed entries and the review decisions, next to where the command was run |
+| Anonymised bundle (`payrecon anonymise`) | The anonymiser, on the customer's machine | The bundle goes wherever the customer sends it | The salt file stays with the customer; the bundle holds no names, addresses, emails or raw references |
+| Hosted demo | A stateless web function | Vercel, region Frankfurt (fra1) | Nothing. There is no upload and no database; review decisions stay in the visitor's browser |
+
+The engine, the parsers and the command line import only the Python standard library and no network module. A test in the repository fails if a network import is ever added.
+
+## What the anonymiser removes
+
+Every order id, PSP transaction id, payout id, bank reference and ledger reference is replaced by an HMAC-SHA256 token under a salt the customer generates and keeps. The same reference always gets the same token, so the bundle still reconciles. Bank remittance text and ledger descriptions are reduced to the tokens they contain. Non-PSP counterparties are hashed; PSP counterparties become `STRIPE`, `MOLLIE`, `ADYEN`. Names, addresses and emails never enter the data model, so they are not in the bundle. Amounts, currencies, dates and account codes are unchanged, because they are what reconciliation is made of.
+
+Without the salt, a token cannot be turned back into a reference. The salt must never travel with the bundle.
+
+## Encryption
+
+- In transit: the hosted demo is served over HTTPS (TLS terminated by Vercel). Nothing else travels over a network.
+- At rest: in the local run, files sit on the customer's disk under the customer's own disk encryption and access controls. The hosted demo writes nothing at rest.
+- Later (6.1): the hosted multi-tenant version adds encrypted storage per tenant, tenant isolation and an audit log. Real customer data is not hosted before that step exists.
+
+## Access
+
+- Product: no accounts exist today because nothing is hosted for customers. The local run is protected by the customer's own machine login.
+- Source code and build: the GitHub repository is owned by [company]; write access is limited to [names]. Tests and a 20-month synthetic evaluation run on every push.
+- Test credentials: the Stripe test-mode key used to generate sample data is stored as a GitHub Actions secret, is never printed, and the script refuses live keys. It touches a Stripe sandbox only.
+- Hosted demo: the Vercel project is owned by [company]. It serves synthetic data only; it has no admin surface and no data to protect.
+- Response headers on the demo: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`.
+
+## Deletion
+
+- Local run: delete the run folder. There is no other copy.
+- Anonymised bundle shared with [company] for a pilot review: deleted at the end of the review or within [30] days, whichever is first, on request sooner. Confirmed in writing.
+- Hosted demo: nothing to delete; each request is discarded when the response is sent.
+- Later (6.1): per-tenant deletion of all stored months and audit entries, confirmed by the system.
+
+## Sub-processors
+
+| Party | Purpose | Data involved | Region |
+| --- | --- | --- | --- |
+| Vercel Inc. | Hosts the demonstration page | Synthetic data only; visitor IP in standard access logs | EU (Frankfurt) function region; Vercel's own logging per its DPA |
+| GitHub (Microsoft) | Source code, tests, the Stripe seeding workflow | Code, synthetic fixtures, Stripe sandbox ids | Per GitHub's DPA |
+| Stripe | Sandbox for generating test data | No customer data | n/a |
+
+No customer data is processed by any sub-processor today. Later (6.5): an LLM is added for prose on unexplained items and the month-end summary, through an EU endpoint; it never produces a number that gets booked, and the anonymised bundle is what it would see. That provider will be listed here before it is used.
+
+## What the product never does
+
+- Book anything. Proposed entries are a file the finance user imports, or later (6.3) a write-back the user approves entry by entry.
+- Invent a number. Every amount is arithmetic on the input files; the automated evaluation requires 100% of planted differences found with zero false positives.
+- Commit or store real customer data in the repository. Fixtures are official samples or anonymised.
+
+## Contacts
+
+Security questions and deletion requests: [security@company]. Incident notification to affected customers within [72] hours of confirmation.

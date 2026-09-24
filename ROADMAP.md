@@ -11,7 +11,7 @@ Gate ⛔: every parser has read at least one real file without code changes, or 
 - [x] 1.3 Real public samples received from the owner: ABN AMRO camt.053 zip, Adyen full sample report, Exact Online Transactions CSV export plus its Diagram, GL accounts export, Memorial entries import Diagram
 - [ ] 1.4 Stripe test mode:
   - [x] write `scripts/stripe_seed.py`, which creates test payments (EUR and GBP), refunds and a dispute through the Stripe API with the owner's test key (stdlib only; refuses live keys; idempotent per day; sets the test payout schedule to daily; run once a day for three days)
-  - [ ] the owner runs it and downloads the itemized payout reconciliation report. Status: day 1 (2026-09-24) seeded, ground truth in `stripe_seed_out/`. Learned: the account is a Stripe *sandbox*; its payout schedule mirrors the live-mode setting (set to daily automatic in live mode on 2026-09-24), and `POST /v1/account` is live-key only, so the script cannot change it. Days 2 and 3 pending, then `report` (runnable from the browser via the "stripe seed" GitHub Actions workflow with repository secret `STRIPE_TEST_MODE`; `--report` prints the Dashboard steps and the columns to include); save it as `tests/fixtures/stripe_test_mode_itemized.csv` with the `stripe_seed_*.json` ground-truth files
+  - [ ] the owner runs it and downloads the itemized payout reconciliation report. Status: day 1 (2026-09-24) and day 2 (2026-09-25, incl. a full GBP refund and a partial EUR refund) seeded, ground truth in `stripe_seed_out/`; the run label follows Europe/Amsterdam since a late-evening re-run collided with UTC 'today'. Learned: the account is a Stripe *sandbox*; its payout schedule mirrors the live-mode setting (set to daily automatic in live mode on 2026-09-24), and `POST /v1/account` is live-key only, so the script cannot change it. Days 2 and 3 pending, then `report` (runnable from the browser via the "stripe seed" GitHub Actions workflow with repository secret `STRIPE_TEST_MODE`; `--report` prints the Dashboard steps and the columns to include); save it as `tests/fixtures/stripe_test_mode_itemized.csv` with the `stripe_seed_*.json` ground-truth files
 - [ ] 1.5 Validate the parsers:
   - [x] run each real file through its parser and fix what breaks (Adyen: no change needed; camt.053: Sts filter, unique line ids, AddtlNtryInf/Strd fallbacks; Exact: new CSV parser, offset chosen by mirrored amount in multi-line entries). Stripe and Mollie wait for 1.4 and a Mollie test-account export.
   - [x] add `parse_exact_csv`, a sample tenant config (`config/exact_sample_tenant.json`) and the Memorial-entry import layout for `journal_entries.csv`
@@ -38,6 +38,8 @@ Gate ⛔: someone other than the owner gets a correct report from their own file
 
 ## Phase 4 (technical part)
 - [ ] 4.5 Security one-pager: hosting, encryption, access, deletion, sub-processors (draft for the owner)
+  - [x] draft written 2026-09-24: `docs/security.md` (describes M1 as it is; bracketed company details and retention periods for the owner to fill; keep it updated when 6.1/6.3/6.5 land)
+  - [ ] owner fills the brackets and approves the wording
 
 ## Phase 5: Real data (technical part)
 Gate ⛔: 3 paid pilots (a business decision; the owner confirms).
