@@ -43,6 +43,7 @@ The technical roadmap lives in [`ROADMAP.md`](ROADMAP.md).
 | `detect.py` | Content-based format detection for every accepted file type |
 | `web/` | FastAPI upload page and review screen: detect, reconcile, review, download (optional `[web]` extra) |
 | `review.py` | Decisions on breaks (confirm / change / dismiss / comment), stored per run |
+| `export.py` | Excel workbook and decision-aware entry selection (optional `[export]` extra) |
 
 ## Local web app (roadmap 3.2)
 
@@ -90,6 +91,10 @@ Three layouts are accepted for `--ledger` (detected automatically):
 For the Exact layouts, lines sharing an entry form one booking; a clearing-account line takes its category from the offset lines of the same entry (via `offset_categories`, preferring the line that mirrors its amount). Opening balance = Exact type 10, a "Beginbalans"/"Beginsaldo" description, or simply all postings before the period start.
 
 `config/exact_sample_tenant.json` maps the engine onto the chart of accounts of Exact's sample administration (bank 1021, receivables 1300, fees 4406, differences 9999); the three clearing accounts and the reserve account are the ones a tenant creates.
+
+## Excel export and the Exact import file (roadmap 3.4)
+
+`breaks.xlsx` (needs `pip install .[export]`, i.e. openpyxl) has four sheets: **Proof** (the clearing-account proof per PSP), **Breaks** (class, status, amount, explanation, proposed entry, comments, break id), **Entries** (the lines the import file holds) and **Review** (decision counts). On the run page the "with your decisions applied" downloads regenerate the workbook and the import files from the current `decisions.json`: dismissed breaks are left out everywhere; a re-classified break stays in the workbook under its new label but its proposed entry is not exported, because the engine proposed it for the old class; "confirmed only" narrows the import file to confirmed breaks.
 
 ## Journal entries file
 

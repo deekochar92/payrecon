@@ -26,6 +26,12 @@ def write_all(res: Result, out: str | Path, cfg: Config | None = None) -> dict:
     paths["html"].write_text(render_html(res))
     write_entries(res, paths["entries"], cfg)
     paths["json"].write_text(json.dumps(to_json(res), indent=2, default=str))
+    try:
+        from .export import write_xlsx
+        write_xlsx(res, out / "breaks.xlsx", None, cfg)
+        paths["xlsx"] = out / "breaks.xlsx"
+    except ImportError:          # openpyxl is the optional [export] extra
+        pass
     return {k: str(v) for k, v in paths.items()}
 
 
@@ -52,28 +58,30 @@ ENTRY_COLUMNS = ["EntryNumber", "Journal", "Year", "Period", "EntryDate", "GLAcc
                  "Amount FC", "Remarks"]
 
 
-def write_entries(res: Result, path: Path, cfg: Config | None = None) -> None:
+def write_entries(res: Result, path: Path, cfg: Config | None = None, decisions: dict | None = None,
+                  confirmed_only: bool = False) -> int:
     """Exact Online Import/Export (CSV) > Financial > Journal entries (Import Service) layout.
 
     Header fields EntryNumber (Integer 9), Journal (diary code), Year, Period; subrule fields EntryDate,
     GLAccount (obliged), Description (String 60), Amount FC (Double 16,2; debit positive, credit negative,
     the sign convention of Exact's own AmountDC), Remarks (free text). Semicolon-separated, dd-mm-yyyy,
-    decimal separator per the administration's settings (cfg.csv_decimal_separator)."""
+    decimal separator per the administration's settings (cfg.csv_decimal_separator).
+    With decisions (review screen): dismissed and re-classified breaks are left out; confirmed_only narrows
+    to confirmed ones. Returns the number of entries written."""
+    from .export import entries_to_book
     cfg = cfg or Config()
+    n = 0
     with open(path, "w", newline="", encoding="utf-8-sig") as f:
         w = csv.writer(f, delimiter=";")
         w.writerow(ENTRY_COLUMNS)
-        n = 0
-        for b in res.breaks:
-            if not b.entry:
-                continue
-            n += 1
+        for n, (_bid, b) in enumerate(entries_to_book(res, decisions, confirmed_only), start=1):
             d = b.entry.date or res.period_end
             for l in b.entry.lines:
                 amount = l.debit - l.credit
                 w.writerow([n, cfg.memorial_journal, d.year, d.month, f"{d:%d-%m-%Y}", l.account,
                             l.description[:60], f"{amount:.2f}".replace(".", cfg.csv_decimal_separator),
                             b.entry.reference])
+    return n
 
 
 REPORT_CSS = """:root{--bg:#fff;--fg:#1d1d1f;--muted:#6e6e73;--line:#e5e5ea;--ok:#1a7f37;--bad:#c62828;--card:#f6f6f8}

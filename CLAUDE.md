@@ -28,6 +28,7 @@ Output: a proof, to the cent, of each PSP clearing account. Every difference is 
 - `payrecon/detect.py`: content-based format detection (roadmap 3.2)
 - `payrecon/web/app.py` + `templates/`: FastAPI upload page and review screen, runs stored under `payrecon_runs/<id>/`
 - `payrecon/review.py`: decisions on breaks, `decisions.json` per run (roadmap 3.3)
+- `payrecon/export.py`: Excel workbook and decision-aware entry selection (roadmap 3.4, optional `[export]` extra)
 - `payrecon/report.py`: HTML report, `journal_entries.csv` in Exact's Import Service layout, breaks JSON
 - `payrecon/synth.py`: synthetic month generator in official formats (including the Exact CSV layout) with planted breaks and ground truth
 - `payrecon/evaluate.py`: scoring against ground truth
@@ -36,7 +37,7 @@ Output: a proof, to the cent, of each PSP clearing account. Every difference is 
 - `tests/fixtures/`: Adyen docs rows and full published sample, Mollie docs settlement, ABN AMRO camt.053 sample, Exact Online trial exports (transactions, GL accounts)
 
 ## Current step (update when it changes)
-Phase 3 (M1 demo slice), opened by the owner on 2026-09-24 with two Phase 1 items still pending. 3.1, 3.2 and 3.3 are done; next is **3.4: Excel export of breaks, and a journal-entry file that imports into an Exact trial company**. Decisions from 3.3 (`decisions.json`: confirmed / changed / dismissed) should drive both: dismissed breaks out, changed classes reflected. The Exact import needs the owner to try the file in the trial administration; expect to adjust `write_entries` (separator, decimal, date, column names) from the import wizard's feedback. Then 3.5 hosted demo, 3.6 ledger conventions.
+Phase 3 (M1 demo slice), opened by the owner on 2026-09-24 with two Phase 1 items still pending. 3.1, 3.2, 3.3 and the export half of 3.4 are done (`export.py`, `breaks.xlsx`, decision-aware import files). **Open in 3.4:** the owner imports `journal_entries.csv` into the Exact trial administration and reports the wizard's complaints; adjust `write_entries` accordingly (candidates: decimal separator, date format, whether EntryNumber may be supplied, column naming `Amount FC` vs `AmountFC`). Next after that: **3.5 hosted demo on synthetic data, EU hosting** (owner owns the account), then 3.6 ledger conventions.
 
 Stack decision (owner delegated, 2026-09-24): FastAPI + Jinja2 for the web layer as the optional `[web]` extra; the engine, parsers and CLI stay stdlib-only. M1 runs locally (`payrecon serve`); the same app is hosted on synthetic data in 3.5.
 

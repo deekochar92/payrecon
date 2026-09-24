@@ -10,7 +10,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -e .[web,dev]
+      - run: pip install -e .[web,export,dev]
       - run: python -m pytest -q
       - name: Synthetic evaluation (20 months, must find every planted break)
         run: python -m payrecon eval --seeds 20 > eval.json

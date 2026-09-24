@@ -5,10 +5,16 @@
 <table><thead><tr><th>File</th><th>Detected as</th><th>Evidence</th></tr></thead><tbody>
 {% for f in run.files %}<tr><td>{{ f.name }}</td><td>{{ f.label }}</td><td class="muted">{{ f.evidence }}</td></tr>{% endfor %}
 </tbody></table>
-<p class="actions">
-  <a href="/runs/{{ run.id }}/journal_entries.csv">Download journal entries (Exact import)</a>
-  <a href="/runs/{{ run.id }}/breaks.json">Download breaks.json</a>
-  <a href="/runs/{{ run.id }}/report.html">Download report.html</a>
+<p class="actions"><b>With your decisions applied</b> ·
+  <a href="/runs/{{ run.id }}/reviewed.xlsx">Excel workbook</a>
+  <a href="/runs/{{ run.id }}/journal_entries_reviewed.csv">Exact import: all except dismissed and re-classified</a>
+  <a href="/runs/{{ run.id }}/journal_entries_confirmed.csv">Exact import: confirmed only</a>
+</p>
+<p class="actions muted">As computed ·
+  <a href="/runs/{{ run.id }}/breaks.xlsx">breaks.xlsx</a>
+  <a href="/runs/{{ run.id }}/journal_entries.csv">journal_entries.csv</a>
+  <a href="/runs/{{ run.id }}/breaks.json">breaks.json</a>
+  <a href="/runs/{{ run.id }}/report.html">report.html</a>
   <a href="/">New run</a>
 </p>
 {{ proof | safe }}

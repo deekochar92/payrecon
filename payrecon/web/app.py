@@ -26,7 +26,8 @@ from ..detect import KINDS, detect
 from ..engine import reconcile
 from ..load import load_files, load_folder
 from ..models import BREAK_LABELS
-from ..report import ORDER, REPORT_CSS, render_proof, write_all
+from ..export import write_xlsx
+from ..report import ORDER, REPORT_CSS, render_proof, write_all, write_entries
 from ..review import CLASS_CHOICES, decide, load_decisions, summary
 from ..synth import generate
 
@@ -157,11 +158,31 @@ def create_app(data_dir: str | Path = "payrecon_runs", configs_dir: str | Path =
             return page(request, "run.html", **review_context(rd), error=str(e), error_break=break_id)
         return RedirectResponse(f"/runs/{run_id}#review", status_code=303)
 
+    def result_of(rd: Path):
+        """Re-run the deterministic engine from the stored inputs (a Result is not persisted)."""
+        meta = json.loads((rd / "run.json").read_text())
+        cfg = Config.load(str(configs / meta["config"])) if meta.get("config") else Config()
+        files = [rd / "input" / f["name"] for f in meta["files"]]
+        ds, _ = load_files(files, cfg)
+        start, end = _period(meta["period"])
+        return reconcile(ds, start, end, date.fromisoformat(meta["as_of"]), cfg), cfg
+
     @app.get("/runs/{run_id}/{name}")
     def download(run_id: str, name: str):
         rd = run_dir(run_id)
-        if name not in ("report.html", "journal_entries.csv", "breaks.json"):
+        static = ("report.html", "journal_entries.csv", "breaks.json", "breaks.xlsx")
+        reviewed = ("reviewed.xlsx", "journal_entries_reviewed.csv", "journal_entries_confirmed.csv")
+        if name not in static + reviewed:
             raise HTTPException(404)
+        if name in reviewed:                      # exports with the current decisions applied
+            res, cfg = result_of(rd)
+            decisions = load_decisions(rd)
+            if name == "reviewed.xlsx":
+                write_xlsx(res, rd / name, decisions, cfg)
+            else:
+                write_entries(res, rd / name, cfg, decisions, confirmed_only=name.startswith("journal_entries_confirmed"))
+        if not (rd / name).exists():
+            raise HTTPException(404, f"{name} was not produced for this run")
         return FileResponse(rd / name, filename=f"{run_id}-{name}")
 
     return app

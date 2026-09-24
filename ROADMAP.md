@@ -27,6 +27,8 @@ Gate ⛔: someone other than the owner gets a correct report from their own file
 - [x] 3.2 Upload page with format auto-detection for all sample and synthetic files (`payrecon serve`, FastAPI + Jinja2 as the optional `[web]` extra; `detect.py` recognises every fixture and synthetic file by content; failed detections are explained on the page)
 - [x] 3.3 Review screen: breaks grouped by class; confirm, change or dismiss; comments (on the run page; decisions in `decisions.json` per run keyed by stable break id; amounts untouched)
 - [ ] 3.4 Excel export of breaks, and a journal-entry file that imports into an Exact trial company
+  - [x] Excel export (`breaks.xlsx`: Proof, Breaks, Entries, Review) and decision-aware import files (`journal_entries_reviewed.csv`, `journal_entries_confirmed.csv`) on the run page
+  - [ ] owner imports `journal_entries.csv` into the Exact trial administration (Import/Export > Financial > Journal entries) and reports what the wizard rejects; adjust `write_entries` (separator `;`, decimal `,`, `dd-mm-yyyy`, column names) and tick when an entry books
 - [ ] 3.5 Hosted demo on synthetic data, EU hosting (the owner owns the account)
 - [ ] 3.6 Ledger-convention options: per-order vs daily totals, net-of-fee booking, VAT on fees. Add a test for each convention the owner reports from customer calls.
 
