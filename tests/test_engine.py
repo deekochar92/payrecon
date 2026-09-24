@@ -95,7 +95,7 @@ def test_journal_entries_file_uses_exact_import_layout(month, tmp_path):
     from payrecon.report import ENTRY_COLUMNS, write_entries
     _, ds = month
     res = reconcile(ds, START, END, AS_OF)
-    write_entries(res, tmp_path / "je.csv", Config())
+    write_entries(res, tmp_path / "je.csv", Config(csv_header_row=True))
     with open(tmp_path / "je.csv", encoding="utf-8-sig", newline="") as f:
         rows = list(csv.DictReader(f, delimiter=";"))
     assert list(rows[0]) == ENTRY_COLUMNS and rows and rows[0]["Journal"] == "90"

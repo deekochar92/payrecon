@@ -79,7 +79,7 @@ def test_upload_page_reconciles_a_synthetic_month(client, tmp_path):
     assert "Clearing-account proof" in page.text and "Exact Online Transactions export (CSV)" in page.text
     assert "Stripe payout reconciliation report" in page.text
     je = client.get(f"{run}/journal_entries.csv")
-    assert je.status_code == 200 and je.text.startswith("﻿EntryNumber;Journal")
+    assert je.status_code == 200 and je.text.startswith("﻿1;90;2026;8;")   # headerless by default
     assert client.get(f"{run}/breaks.json").status_code == 200
     assert client.get(f"{run}/../etc/passwd").status_code in (404, 400)
     assert run.split("/")[-1] in client.get("/").text            # listed under recent runs

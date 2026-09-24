@@ -45,7 +45,7 @@ def test_import_file_respects_decisions(res, tmp_path):
     dec, ids = _decisions(res)
     n_all = write_entries(res, tmp_path / "all.csv", Config())
     n_rev = write_entries(res, tmp_path / "rev.csv", Config(), dec)
-    n_conf = write_entries(res, tmp_path / "conf.csv", Config(), dec, confirmed_only=True)
+    n_conf = write_entries(res, tmp_path / "conf.csv", Config(csv_header_row=True), dec, confirmed_only=True)
     assert n_all == sum(1 for b in res.breaks if b.entry) and n_rev == n_all - 2 and n_conf == 1
     with open(tmp_path / "conf.csv", encoding="utf-8-sig", newline="") as f:
         rows = list(csv.DictReader(f, delimiter=";"))
@@ -99,7 +99,7 @@ def test_web_downloads_apply_current_decisions(tmp_path):
     client.post(f"{url}/decide", data={"break_id": with_entry[0]["id"], "action": "confirm"})
     client.post(f"{url}/decide", data={"break_id": with_entry[1]["id"], "action": "dismiss"})
     conf = client.get(f"{url}/journal_entries_confirmed.csv")
-    assert conf.status_code == 200 and conf.text.count("\n") == 1 + len(with_entry[0]["entry"]["lines"])
+    assert conf.status_code == 200 and conf.text.count("\n") == len(with_entry[0]["entry"]["lines"])   # no header
     rev = client.get(f"{url}/journal_entries_reviewed.csv").text
     assert rev.count("\n") == client.get(f"{url}/journal_entries.csv").text.count("\n") - len(with_entry[1]["entry"]["lines"])
     x = client.get(f"{url}/reviewed.xlsx")
