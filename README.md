@@ -40,6 +40,17 @@ The technical roadmap lives in [`ROADMAP.md`](ROADMAP.md).
 | `evaluate.py` | Scores the engine against ground truth |
 | `report.py` | HTML, JE CSV and JSON outputs |
 
+## Stripe test data (roadmap 1.4)
+
+```bash
+export STRIPE_SECRET_KEY=sk_test_...     # test key only; live keys are refused
+python scripts/stripe_seed.py --dry-run  # show what would be created
+python scripts/stripe_seed.py            # once a day for three days: ~10 payments (some GBP), refunds, one dispute
+python scripts/stripe_seed.py --report   # then: Reporting API if allowed in test mode, else Dashboard steps
+```
+
+Each run writes `stripe_seed_out/stripe_seed_<date>.json` with the order ids and Stripe ids; keep it next to the downloaded itemized payout reconciliation CSV, they become the fixture and its ground truth.
+
 ## Ledger inputs
 
 Three layouts are accepted for `--ledger` (detected automatically):

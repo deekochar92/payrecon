@@ -28,11 +28,12 @@ Output: a proof, to the cent, of each PSP clearing account. Every difference is 
 - `payrecon/synth.py`: synthetic month generator in official formats (including the Exact CSV layout) with planted breaks and ground truth
 - `payrecon/evaluate.py`: scoring against ground truth
 - `config/exact_sample_tenant.json`: tenant config for Exact's sample administration chart of accounts
+- `scripts/stripe_seed.py`: seeds a Stripe test account for the real Stripe report (roadmap 1.4); offline tests in `tests/test_stripe_seed.py`
 - `tests/fixtures/`: Adyen docs rows and full published sample, Mollie docs settlement, ABN AMRO camt.053 sample, Exact Online trial exports (transactions, GL accounts)
 
 ## Current step (update when it changes)
 Phase 1, format validation. 1.5 is done for Adyen, camt.053 and Exact Online. Open:
-- 1.4: Stripe test mode. Write `scripts/stripe_seed.py`; the owner runs it and downloads the itemized payout reconciliation report. Then run `parse_stripe` against that file and add it as a fixture (this closes 1.5 for Stripe).
+- 1.4: Stripe test mode. `scripts/stripe_seed.py` is written; the owner runs it (once a day, three days) and downloads the itemized payout reconciliation report. Then run `parse_stripe` against that file, check it against the `stripe_seed_*.json` ground truth, and add both as fixtures (this closes 1.5 for Stripe). Watch for: `payment_metadata[order_id]` only present if the column was selected, `automatic_payout_id` empty for manual payouts, GBP rows with `customer_facing_currency=gbp` and `currency=eur`.
 - Mollie has no real file yet; a settlement export from a Mollie test account would close it.
 
 Verified against real files:
