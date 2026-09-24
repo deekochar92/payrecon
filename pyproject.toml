@@ -3,12 +3,13 @@ name = "payrecon"
 version = "0.0.1"
 description = "Multi-PSP payout reconciliation engine (M0)"
 requires-python = ">=3.11"
-dependencies = []
+# The engine, parsers and CLI import only the standard library. The web app and the Excel export need
+# these; they are base dependencies because Vercel installs from pyproject.toml (not requirements.txt).
+dependencies = ["fastapi>=0.110", "uvicorn>=0.27", "jinja2>=3.1", "python-multipart>=0.0.9", "openpyxl>=3.1"]
 
 [project.optional-dependencies]
-# the engine, parsers and CLI are stdlib-only; only the local web app needs these
-export = ["openpyxl>=3.1"]
-web = ["fastapi>=0.110", "uvicorn>=0.27", "jinja2>=3.1", "python-multipart>=0.0.9", "openpyxl>=3.1"]
+export = []   # kept for `pip install .[export]` in docs and CI; now part of the base install
+web = []
 dev = ["pytest", "httpx"]
 
 [tool.pytest.ini_options]

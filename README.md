@@ -48,7 +48,7 @@ The technical roadmap lives in [`ROADMAP.md`](ROADMAP.md).
 ## Local web app (roadmap 3.2)
 
 ```bash
-pip install -e .[web]                 # fastapi, uvicorn, jinja2, python-multipart: web layer only
+pip install -e .                      # brings fastapi, uvicorn, jinja2, openpyxl; the engine itself needs none of them
 python -m payrecon serve --port 8765  # open http://127.0.0.1:8765
 ```
 
@@ -58,7 +58,7 @@ The run page is the review screen (roadmap 3.3): breaks are grouped by class and
 
 ## Hosted demo (roadmap 3.5)
 
-`python -m payrecon serve --demo` runs the stateless demo: synthetic months only, no upload, nothing stored on the server, review decisions kept in the visitor's browser. The same app deploys to Vercel from this repo: `main.py` at the repo root exposes `app` for Vercel's FastAPI preset, `vercel.json` pins the Frankfurt region, `requirements.txt` lists the web dependencies. Connect the GitHub repo in Vercel (it detects FastAPI), deploy; every push to `main` redeploys.
+`python -m payrecon serve --demo` runs the stateless demo: synthetic months only, no upload, nothing stored on the server, review decisions kept in the visitor's browser. The same app deploys to Vercel from this repo: `main.py` at the repo root exposes `app` for Vercel's FastAPI preset, `vercel.json` pins the Frankfurt region, dependencies come from `pyproject.toml` (Vercel installs from it; `requirements.txt` mirrors them). Connect the GitHub repo in Vercel (it detects FastAPI), deploy; every push to `main` redeploys.
 
 ## Private by design
 
@@ -98,7 +98,7 @@ For the Exact layouts, lines sharing an entry form one booking; a clearing-accou
 
 ## Excel export and the Exact import file (roadmap 3.4)
 
-`breaks.xlsx` (needs `pip install .[export]`, i.e. openpyxl) has four sheets: **Proof** (the clearing-account proof per PSP), **Breaks** (class, status, amount, explanation, proposed entry, comments, break id), **Entries** (the lines the import file holds) and **Review** (decision counts). On the run page the "with your decisions applied" downloads regenerate the workbook and the import files from the current `decisions.json`: dismissed breaks are left out everywhere; a re-classified break stays in the workbook under its new label but its proposed entry is not exported, because the engine proposed it for the old class; "confirmed only" narrows the import file to confirmed breaks.
+`breaks.xlsx` (openpyxl) has four sheets: **Proof** (the clearing-account proof per PSP), **Breaks** (class, status, amount, explanation, proposed entry, comments, break id), **Entries** (the lines the import file holds) and **Review** (decision counts). On the run page the "with your decisions applied" downloads regenerate the workbook and the import files from the current `decisions.json`: dismissed breaks are left out everywhere; a re-classified break stays in the workbook under its new label but its proposed entry is not exported, because the engine proposed it for the old class; "confirmed only" narrows the import file to confirmed breaks.
 
 ## Journal entries file
 
