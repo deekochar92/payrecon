@@ -41,7 +41,8 @@ The technical roadmap lives in [`ROADMAP.md`](ROADMAP.md).
 | `report.py` | HTML, JE CSV and JSON outputs |
 | `anonymise.py` | Salted-hash anonymiser and the canonical `dataset.json` bundle |
 | `detect.py` | Content-based format detection for every accepted file type |
-| `web/` | FastAPI upload page: detect, reconcile, show and download (optional `[web]` extra) |
+| `web/` | FastAPI upload page and review screen: detect, reconcile, review, download (optional `[web]` extra) |
+| `review.py` | Decisions on breaks (confirm / change / dismiss / comment), stored per run |
 
 ## Local web app (roadmap 3.2)
 
@@ -51,6 +52,8 @@ python -m payrecon serve --port 8765  # open http://127.0.0.1:8765
 ```
 
 Drop the exports on the page: formats are detected from file contents (`payrecon/detect.py`), never from names, and the detection table shows the evidence. One file per source (Stripe, Mollie, Adyen, camt.053, ledger) or a single anonymised bundle; a tenant config from `config/` can be selected. Each run is stored under `payrecon_runs/<id>/` with its inputs and outputs; the report, `journal_entries.csv` and `breaks.json` are downloadable. "Run synthetic month" reconciles a generated month with planted breaks for demos.
+
+The run page is the review screen (roadmap 3.3): breaks are grouped by class and each one can be confirmed, changed to another class, dismissed or commented. Decisions are saved as `payrecon_runs/<id>/decisions.json`, keyed by the stable break id from `breaks.json`; they never alter an amount or the proof, only the label and status, and they are the raw material for rule learning later (6.4).
 
 ## Private by design
 

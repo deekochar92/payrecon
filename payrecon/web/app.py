@@ -14,6 +14,7 @@ import re
 import secrets
 import shutil
 from datetime import date
+from decimal import Decimal
 from pathlib import Path
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
@@ -24,7 +25,9 @@ from ..config import Config
 from ..detect import KINDS, detect
 from ..engine import reconcile
 from ..load import load_files, load_folder
-from ..report import REPORT_CSS, render_body, write_all
+from ..models import BREAK_LABELS
+from ..report import ORDER, REPORT_CSS, render_proof, write_all
+from ..review import CLASS_CHOICES, decide, load_decisions, summary
 from ..synth import generate
 
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
@@ -71,8 +74,23 @@ def create_app(data_dir: str | Path = "payrecon_runs", configs_dir: str | Path =
                           for p, d in dets.items()],
                 "stats": res.stats}
         (rd / "run.json").write_text(json.dumps(meta, indent=2))
-        (rd / "report_body.html").write_text(render_body(res))
+        (rd / "proof.html").write_text(render_proof(res))
         return meta
+
+    def review_context(rd: Path) -> dict:
+        meta = json.loads((rd / "run.json").read_text())
+        breaks = json.loads((rd / "breaks.json").read_text())["breaks"]
+        decisions = load_decisions(rd)
+        order = [c.value for c in ORDER]
+        groups = []
+        for cls in order:
+            bs = [b for b in breaks if b["class"] == cls]
+            if bs:
+                groups.append({"cls": cls, "label": BREAK_LABELS[ORDER[order.index(cls)]], "breaks": bs,
+                               "total": sum(Decimal(b["amount"]) for b in bs)})
+        return {"run": meta, "proof": (rd / "proof.html").read_text(), "groups": groups,
+                "decisions": decisions, "summary": summary(breaks, decisions), "classes": CLASS_CHOICES,
+                "labels": {c.value: BREAK_LABELS[c] for c in ORDER}}
 
     @app.get("/", response_class=HTMLResponse)
     def index(request: Request):
@@ -126,9 +144,18 @@ def create_app(data_dir: str | Path = "payrecon_runs", configs_dir: str | Path =
 
     @app.get("/runs/{run_id}", response_class=HTMLResponse)
     def show_run(request: Request, run_id: str):
+        return page(request, "run.html", **review_context(run_dir(run_id)))
+
+    @app.post("/runs/{run_id}/decide")
+    def decide_break(request: Request, run_id: str, break_id: str = Form(...), action: str = Form(...),
+                     new_class: str = Form(""), comment: str = Form("")):
         rd = run_dir(run_id)
-        meta = json.loads((rd / "run.json").read_text())
-        return page(request, "run.html", run=meta, body=(rd / "report_body.html").read_text())
+        valid = {b["id"] for b in json.loads((rd / "breaks.json").read_text())["breaks"]}
+        try:
+            decide(rd, break_id, action, new_class, comment, valid)
+        except ValueError as e:
+            return page(request, "run.html", **review_context(rd), error=str(e), error_break=break_id)
+        return RedirectResponse(f"/runs/{run_id}#review", status_code=303)
 
     @app.get("/runs/{run_id}/{name}")
     def download(run_id: str, name: str):

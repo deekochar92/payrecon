@@ -11,5 +11,46 @@
   <a href="/runs/{{ run.id }}/report.html">Download report.html</a>
   <a href="/">New run</a>
 </p>
-{{ body | safe }}
+{{ proof | safe }}
+
+<h2 id="review">Review <span class="muted">· {{ summary.open }} open · {{ summary.confirmed }} confirmed · {{ summary.changed }} changed · {{ summary.dismissed }} dismissed</span></h2>
+<p class="muted">Confirm a break as the engine classified it, change its class when you know better, or dismiss it. Amounts are never edited here; a change only re-labels the break. Decisions are saved in this run's folder.</p>
+{% if error %}<div class="error">{{ error }}</div>{% endif %}
+
+{% for g in groups %}
+<h3>{{ g.label }} <span class="muted">· {{ g.breaks | length }} · €{{ "{:,.2f}".format(g.total) }}</span></h3>
+<div class="wrap"><table>
+<thead><tr><th>PSP</th><th>Amount</th><th>What happened</th><th>Proposed entry</th><th>Status</th><th>Decision</th></tr></thead>
+<tbody>
+{% for b in g.breaks %}
+{% set d = decisions.get(b.id, {}) %}
+{% set st = d.get("status", "open") %}
+<tr id="b{{ loop.index }}-{{ g.cls }}" class="st-{{ st }}">
+  <td>{{ b.psp | capitalize }}</td>
+  <td class="num">€{{ "{:,.2f}".format(b.amount | float) }}</td>
+  <td>{{ b.explanation }}
+    {% for c in d.get("comments", []) %}<div class="comment">💬 {{ c.text }} <span class="muted">{{ c.at[:16].replace("T", " ") }}</span></div>{% endfor %}
+  </td>
+  <td class="je">{% if b.entry %}{% for l in b.entry.lines %}{{ "Dr" if l.debit != "0.00" else "Cr" }} {{ l.account }} €{{ l.debit if l.debit != "0.00" else l.credit }}<br>{% endfor %}{% else %}—{% endif %}</td>
+  <td><span class="badge {{ st }}">{{ st }}{% if st == "changed" %} → {{ labels.get(d.new_class, d.new_class) }}{% endif %}</span></td>
+  <td>
+    <form method="post" action="/runs/{{ run.id }}/decide" class="decide">
+      <input type="hidden" name="break_id" value="{{ b.id }}">
+      <input name="comment" placeholder="comment (optional)" value="">
+      <select name="new_class"><option value="">change to…</option>
+        {% for v, l in classes %}{% if v != b.class %}<option value="{{ v }}">{{ l }}</option>{% endif %}{% endfor %}</select>
+      {% if st == "open" %}
+      <button name="action" value="confirm">Confirm</button>
+      <button name="action" value="change" class="secondary">Change</button>
+      <button name="action" value="dismiss" class="secondary">Dismiss</button>
+      {% else %}
+      <button name="action" value="reopen" class="secondary">Reopen</button>
+      {% endif %}
+      <button name="action" value="comment" class="secondary">Comment</button>
+    </form>
+  </td>
+</tr>
+{% endfor %}
+</tbody></table></div>
+{% endfor %}
 {% endblock %}
