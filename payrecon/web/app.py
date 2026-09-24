@@ -1,0 +1,145 @@
+"""Local web app (roadmap 3.2): upload exports, auto-detect their formats, reconcile, read the report.
+
+    python -m payrecon serve --port 8765 --data-dir payrecon_runs
+
+Every run lives in <data-dir>/<run id>/ with the uploaded files under input/ and the outputs next to them;
+nothing leaves the machine. The web layer is the only part of payrecon with third-party dependencies
+(fastapi, jinja2, python-multipart, uvicorn: `pip install .[web]`); the engine stays stdlib.
+"""
+from __future__ import annotations
+
+import calendar
+import json
+import re
+import secrets
+import shutil
+from datetime import date
+from pathlib import Path
+
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
+from fastapi.templating import Jinja2Templates
+
+from ..config import Config
+from ..detect import KINDS, detect
+from ..engine import reconcile
+from ..load import load_files, load_folder
+from ..report import REPORT_CSS, render_body, write_all
+from ..synth import generate
+
+TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
+SAFE_NAME = re.compile(r"[^A-Za-z0-9._-]+")
+
+
+def _period(s: str) -> tuple[date, date]:
+    y, m = map(int, s.split("-"))
+    return date(y, m, 1), date(y, m, calendar.monthrange(y, m)[1])
+
+
+def _last_month() -> str:
+    t = date.today().replace(day=1)
+    prev = (t.replace(year=t.year - 1, month=12) if t.month == 1 else t.replace(month=t.month - 1))
+    return f"{prev:%Y-%m}"
+
+
+def create_app(data_dir: str | Path = "payrecon_runs", configs_dir: str | Path = "config") -> FastAPI:
+    data = Path(data_dir)
+    data.mkdir(parents=True, exist_ok=True)
+    configs = Path(configs_dir)
+    app = FastAPI(title="payrecon", docs_url=None, redoc_url=None)
+
+    def page(request: Request, name: str, **ctx) -> HTMLResponse:
+        return TEMPLATES.TemplateResponse(request, name, {"css": REPORT_CSS, "kinds": KINDS, **ctx})
+
+    def run_dir(run_id: str) -> Path:
+        if SAFE_NAME.search(run_id) or not (data / run_id).is_dir():
+            raise HTTPException(404, "no such run")
+        return data / run_id
+
+    def config_choices() -> list[str]:
+        return sorted(p.name for p in configs.glob("*.json")) if configs.is_dir() else []
+
+    def do_run(rd: Path, period: str, as_of: str, config_name: str, files: list[Path]) -> dict:
+        cfg = Config.load(str(configs / config_name)) if config_name else Config()
+        ds, dets = load_files(files, cfg)
+        start, end = _period(period)
+        res = reconcile(ds, start, end, date.fromisoformat(as_of), cfg)
+        write_all(res, rd, cfg)
+        meta = {"id": rd.name, "period": period, "as_of": as_of, "config": config_name or "",
+                "created": date.today().isoformat(),
+                "files": [{"name": Path(p).name, "kind": d.kind, "label": d.label, "evidence": d.evidence}
+                          for p, d in dets.items()],
+                "stats": res.stats}
+        (rd / "run.json").write_text(json.dumps(meta, indent=2))
+        (rd / "report_body.html").write_text(render_body(res))
+        return meta
+
+    @app.get("/", response_class=HTMLResponse)
+    def index(request: Request):
+        runs = sorted((json.loads(p.read_text()) for p in data.glob("*/run.json")),
+                      key=lambda m: m["id"], reverse=True)
+        return page(request, "index.html", period=_last_month(), as_of=date.today().isoformat(),
+                    configs=config_choices(), runs=runs[:20])
+
+    @app.post("/runs")
+    async def create_run(request: Request, period: str = Form(...), as_of: str = Form(...),
+                         config: str = Form(""), files: list[UploadFile] = File(default=[])):
+        if not re.fullmatch(r"\d{4}-\d{2}", period):
+            raise HTTPException(400, "period must be YYYY-MM")
+        if config and config not in config_choices():
+            raise HTTPException(400, "unknown config")
+        rd = data / f"{date.today():%Y%m%d}-{secrets.token_hex(3)}"
+        inp = rd / "input"
+        inp.mkdir(parents=True)
+        saved = []
+        for f in files:
+            if not f.filename:
+                continue
+            name = SAFE_NAME.sub("_", Path(f.filename).name) or "file"
+            target = inp / name
+            target.write_bytes(await f.read())
+            saved.append(target)
+        if not saved:
+            shutil.rmtree(rd)
+            return page(request, "index.html", period=period, as_of=as_of, configs=config_choices(),
+                        runs=[], error="Choose at least one file.")
+        try:
+            do_run(rd, period, as_of, config, saved)
+        except ValueError as e:
+            dets = [{"name": p.name, "det": detect(p)} for p in saved]
+            shutil.rmtree(rd)
+            return page(request, "index.html", period=period, as_of=as_of, configs=config_choices(),
+                        runs=[], error=str(e), detections=dets)
+        return RedirectResponse(f"/runs/{rd.name}", status_code=303)
+
+    @app.post("/runs/synthetic")
+    def synthetic_run(request: Request, seed: int = Form(3)):
+        rd = data / f"{date.today():%Y%m%d}-synth{seed}-{secrets.token_hex(2)}"
+        inp = rd / "input"
+        truth = generate(seed, inp)
+        files = sorted(p for p in inp.iterdir() if p.name != "ground_truth.json"
+                       and p.name not in ("exact_transactionlines.json", "exact_transactions.csv"))
+        meta = do_run(rd, truth["period_start"][:7], truth["as_of"], "", files)
+        meta["synthetic_seed"] = seed
+        (rd / "run.json").write_text(json.dumps(meta, indent=2))
+        return RedirectResponse(f"/runs/{rd.name}", status_code=303)
+
+    @app.get("/runs/{run_id}", response_class=HTMLResponse)
+    def show_run(request: Request, run_id: str):
+        rd = run_dir(run_id)
+        meta = json.loads((rd / "run.json").read_text())
+        return page(request, "run.html", run=meta, body=(rd / "report_body.html").read_text())
+
+    @app.get("/runs/{run_id}/{name}")
+    def download(run_id: str, name: str):
+        rd = run_dir(run_id)
+        if name not in ("report.html", "journal_entries.csv", "breaks.json"):
+            raise HTTPException(404)
+        return FileResponse(rd / name, filename=f"{run_id}-{name}")
+
+    return app
+
+
+def serve(host: str = "127.0.0.1", port: int = 8765, data_dir: str = "payrecon_runs") -> None:
+    import uvicorn
+    uvicorn.run(create_app(data_dir), host=host, port=port)

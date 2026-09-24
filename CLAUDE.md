@@ -25,6 +25,8 @@ Output: a proof, to the cent, of each PSP clearing account. Every difference is 
 - `payrecon/parsers.py`: Stripe itemized.7 CSV, Mollie settlements JSON, Adyen settlement details CSV, camt.053, Exact TransactionLines JSON, Exact Transactions CSV export (`parse_exact_csv`), ledger CSV
 - `payrecon/load.py`: picks the ledger parser by extension/header
 - `payrecon/anonymise.py`: salted-hash anonymiser and the canonical `dataset.json` bundle (`payrecon anonymise`, roadmap 3.1)
+- `payrecon/detect.py`: content-based format detection (roadmap 3.2)
+- `payrecon/web/app.py` + `templates/`: FastAPI upload page, runs stored under `payrecon_runs/<id>/`
 - `payrecon/report.py`: HTML report, `journal_entries.csv` in Exact's Import Service layout, breaks JSON
 - `payrecon/synth.py`: synthetic month generator in official formats (including the Exact CSV layout) with planted breaks and ground truth
 - `payrecon/evaluate.py`: scoring against ground truth
@@ -33,7 +35,9 @@ Output: a proof, to the cent, of each PSP clearing account. Every difference is 
 - `tests/fixtures/`: Adyen docs rows and full published sample, Mollie docs settlement, ABN AMRO camt.053 sample, Exact Online trial exports (transactions, GL accounts)
 
 ## Current step (update when it changes)
-Phase 3 (M1 demo slice), opened by the owner on 2026-09-24 with two Phase 1 items still pending. 3.1 is done; next is **3.2, the upload page with format auto-detection** for all sample and synthetic files, then 3.3 review screen, 3.4 Excel export + Exact import file, 3.5 hosted demo, 3.6 ledger conventions.
+Phase 3 (M1 demo slice), opened by the owner on 2026-09-24 with two Phase 1 items still pending. 3.1 and 3.2 are done; next is **3.3, the review screen**: breaks grouped by class; confirm, change or dismiss; comments. Decisions belong in the run folder (`payrecon_runs/<id>/`), next to `run.json`, so 6.4 (rule learning from confirmed decisions) can replay them. Then 3.4 Excel export + Exact import file, 3.5 hosted demo, 3.6 ledger conventions.
+
+Stack decision (owner delegated, 2026-09-24): FastAPI + Jinja2 for the web layer as the optional `[web]` extra; the engine, parsers and CLI stay stdlib-only. M1 runs locally (`payrecon serve`); the same app is hosted on synthetic data in 3.5.
 
 Still open from Phase 1:
 - 1.4: Stripe test mode. `scripts/stripe_seed.py` is written; the owner runs it (once a day, three days) and downloads the itemized payout reconciliation report. Then run `parse_stripe` against that file, check it against the `stripe_seed_*.json` ground truth, and add both as fixtures (this closes 1.5 for Stripe). Day 1 seeded on 2026-09-24 (see `stripe_seed_out/`); the sandbox's payout schedule was switched to daily automatic via live mode. Watch for: `payment_metadata[order_id]` only present if the column was selected, `automatic_payout_id` empty for manual payouts, GBP rows with `customer_facing_currency=gbp` and `currency=eur`.

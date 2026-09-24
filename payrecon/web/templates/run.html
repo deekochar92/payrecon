@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}payrecon · {{ run.period }}{% endblock %}
+{% block content %}
+<p class="muted">Run {{ run.id }}{% if run.synthetic_seed is defined %} · synthetic month, seed {{ run.synthetic_seed }}{% endif %}{% if run.config %} · config {{ run.config }}{% endif %}</p>
+<table><thead><tr><th>File</th><th>Detected as</th><th>Evidence</th></tr></thead><tbody>
+{% for f in run.files %}<tr><td>{{ f.name }}</td><td>{{ f.label }}</td><td class="muted">{{ f.evidence }}</td></tr>{% endfor %}
+</tbody></table>
+<p class="actions">
+  <a href="/runs/{{ run.id }}/journal_entries.csv">Download journal entries (Exact import)</a>
+  <a href="/runs/{{ run.id }}/breaks.json">Download breaks.json</a>
+  <a href="/runs/{{ run.id }}/report.html">Download report.html</a>
+  <a href="/">New run</a>
+</p>
+{{ body | safe }}
+{% endblock %}

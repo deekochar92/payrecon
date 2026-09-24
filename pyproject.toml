@@ -6,7 +6,15 @@ requires-python = ">=3.11"
 dependencies = []
 
 [project.optional-dependencies]
-dev = ["pytest"]
+# the engine, parsers and CLI are stdlib-only; only the local web app needs these
+web = ["fastapi>=0.110", "uvicorn>=0.27", "jinja2>=3.1", "python-multipart>=0.0.9"]
+dev = ["pytest", "httpx"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.setuptools.packages.find]
+include = ["payrecon*"]
+
+[tool.setuptools.package-data]
+"payrecon.web" = ["templates/*.html"]

@@ -1,0 +1,13 @@
+Metadata-Version: 2.4
+Name: payrecon
+Version: 0.0.1
+Summary: Multi-PSP payout reconciliation engine (M0)
+Requires-Python: >=3.11
+Provides-Extra: web
+Requires-Dist: fastapi>=0.110; extra == "web"
+Requires-Dist: uvicorn>=0.27; extra == "web"
+Requires-Dist: jinja2>=3.1; extra == "web"
+Requires-Dist: python-multipart>=0.0.9; extra == "web"
+Provides-Extra: dev
+Requires-Dist: pytest; extra == "dev"
+Requires-Dist: httpx; extra == "dev"

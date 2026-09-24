@@ -30,6 +30,29 @@ def load(stripe=None, mollie=None, adyen=None, bank=None, ledger=None, cfg: Conf
     return Dataset(lines=lines, payouts=payouts, bank=parse_camt053(bank) if bank else [], ledger=led)
 
 
+def load_files(paths: list[str | Path], cfg: Config | None = None) -> tuple[Dataset, dict]:
+    """Detect each file's format by content and load them. Returns the dataset and {path: Detection}.
+    Raises ValueError when a file is unknown or a role (stripe, mollie, adyen, bank, ledger) is given twice."""
+    from .anonymise import load_dataset
+    from .detect import detect
+    dets = {str(p): detect(p) for p in paths}
+    problems = [f"{Path(p).name}: {d.evidence}" for p, d in dets.items() if d.kind == "unknown"]
+    by_role: dict[str, str] = {}
+    for p, d in dets.items():
+        if d.role and d.role in by_role:
+            problems.append(f"{Path(p).name}: a second {d.role} file (already have {Path(by_role[d.role]).name})")
+        elif d.role:
+            by_role[d.role] = p
+    if problems:
+        raise ValueError("; ".join(problems))
+    if "dataset" in by_role:
+        if len(by_role) > 1:
+            raise ValueError("an anonymised bundle cannot be combined with other files")
+        return load_dataset(by_role["dataset"]), dets
+    return load(stripe=by_role.get("stripe"), mollie=by_role.get("mollie"), adyen=by_role.get("adyen"),
+                bank=by_role.get("bank"), ledger=by_role.get("ledger"), cfg=cfg), dets
+
+
 def load_folder(folder: str | Path, cfg: Config | None = None) -> Dataset:
     f = Path(folder)
     pick = lambda name: str(f / name) if (f / name).exists() else None  # noqa: E731

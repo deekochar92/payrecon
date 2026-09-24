@@ -6,6 +6,7 @@
                          --bank camt.xml --ledger ledger.csv --out out/
   python -m payrecon eval --seeds 20
   python -m payrecon anonymise --folder exports/ --out anon/      # then: run --folder anon/
+  python -m payrecon serve --port 8765                            # local upload page (pip install .[web])
 """
 from __future__ import annotations
 
@@ -51,7 +52,16 @@ def main(argv=None) -> int:
     an.add_argument("--out", default="anon", help="folder for dataset.json (share this)")
     an.add_argument("--salt-file", default="payrecon_salt.txt",
                     help="salt kept by the customer; reused across months, never shared (default: payrecon_salt.txt)")
+    sv = sub.add_parser("serve", help="local web app: upload exports, auto-detect formats, read the report")
+    sv.add_argument("--host", default="127.0.0.1")
+    sv.add_argument("--port", type=int, default=8765)
+    sv.add_argument("--data-dir", default="payrecon_runs")
     a = ap.parse_args(argv)
+
+    if a.cmd == "serve":
+        from .web.app import serve
+        serve(a.host, a.port, a.data_dir)
+        return 0
 
     if a.cmd == "demo":
         inp = Path(a.out) / "input"

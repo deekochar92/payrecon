@@ -24,7 +24,7 @@ Owner decision 2026-09-24: Phase 3 opened while 1.4 (Stripe report) and the Moll
 Gate ⛔: someone other than the owner gets a correct report from their own files in 30 minutes, without help.
 
 - [x] 3.1 Private-by-design local run, plus an anonymiser (strip names and emails, hash order IDs). The anonymised output must still reconcile to the cent. (`payrecon anonymise` writes a canonical `dataset.json` with salted-HMAC references; `run --folder` accepts it; tests prove identical proofs and breaks and no source identifiers in the bundle.)
-- [ ] 3.2 Upload page with format auto-detection for all sample and synthetic files
+- [x] 3.2 Upload page with format auto-detection for all sample and synthetic files (`payrecon serve`, FastAPI + Jinja2 as the optional `[web]` extra; `detect.py` recognises every fixture and synthetic file by content; failed detections are explained on the page)
 - [ ] 3.3 Review screen: breaks grouped by class; confirm, change or dismiss; comments
 - [ ] 3.4 Excel export of breaks, and a journal-entry file that imports into an Exact trial company
 - [ ] 3.5 Hosted demo on synthetic data, EU hosting (the owner owns the account)
