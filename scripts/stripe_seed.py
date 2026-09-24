@@ -99,17 +99,15 @@ class Stripe:
         try:
             with urllib.request.urlopen(req, timeout=60) as resp:
                 return json.load(resp)
-        except urllib.error.URLError as e:
-            if not isinstance(e, urllib.error.HTTPError):
-                raise StripeError(f"cannot reach api.stripe.com: {e.reason}") from None
-            raise
-        except urllib.error.HTTPError as e:
+        except urllib.error.HTTPError as e:          # before URLError: HTTPError is a subclass of it
             body = e.read().decode(errors="replace")
             try:
                 msg = json.loads(body)["error"].get("message", body)
             except (ValueError, KeyError):
                 msg = body
             raise StripeError(f"{method} {path} -> HTTP {e.code}: {msg}") from None
+        except urllib.error.URLError as e:
+            raise StripeError(f"cannot reach api.stripe.com: {e.reason}") from None
 
 
 class StripeError(RuntimeError):
@@ -130,12 +128,20 @@ def preflight(s: Stripe, fix_schedule: bool) -> dict:
     if any(c and c != "EUR" for c in ext):
         print("  WARNING: a non-EUR bank account exists; charges in that currency settle separately, not in EUR.")
     if sched.get("interval") != "daily":
+        fixed = False
         if fix_schedule:
-            print("  Setting the test payout schedule to daily automatic ...")
-            s.call("POST", "/account", {"settings": {"payouts": {"schedule": {"interval": "daily"}}}})
-        else:
-            sys.exit("Payout schedule is not daily automatic; payout reconciliation reports need automatic "
-                     "payouts. Change it in the Dashboard (test mode) or re-run with --fix-schedule.")
+            try:   # works for Connect accounts; a standard account's own key gets a 400 here
+                s.call("POST", "/account", {"settings": {"payouts": {"schedule": {"interval": "daily"}}}})
+                fixed = True
+                print("  Payout schedule set to daily automatic.")
+            except StripeError as e:
+                print(f"  Could not change the payout schedule via the API ({e}).")
+        if not fixed:
+            print("  WARNING: payout schedule is not daily automatic, and payout reconciliation reports only\n"
+                  "  cover automatic payouts. Change it in the Dashboard with the test-mode toggle ON:\n"
+                  "  Settings > Business > Bank accounts and currencies (or Payouts) > Payout schedule >\n"
+                  "  Automatic, every day. The payments created now stay in the available balance and go\n"
+                  "  out with the first automatic payout after the change.")
     return acct
 
 
