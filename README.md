@@ -39,6 +39,18 @@ The technical roadmap lives in [`ROADMAP.md`](ROADMAP.md).
 | `synth.py` | Synthetic month generator writing real-format files, plus `ground_truth.json` of planted breaks |
 | `evaluate.py` | Scores the engine against ground truth |
 | `report.py` | HTML, JE CSV and JSON outputs |
+| `anonymise.py` | Salted-hash anonymiser and the canonical `dataset.json` bundle |
+
+## Private by design
+
+The engine runs on files, offline: the package imports no network module (a test enforces it), and nothing is uploaded anywhere. When a month has to leave the customer's machine (a hosted demo, a pilot review), send the anonymised bundle instead of the exports:
+
+```bash
+python -m payrecon anonymise --folder exports/ --out anon/       # parses locally, writes anon/dataset.json
+python -m payrecon run --period 2026-08 --folder anon/ --out out/  # same breaks, same proof, to the cent
+```
+
+What the bundle contains: canonical records only. Every reference (order ids, PSP ids, payout ids, bank and ledger references) is replaced by a salted HMAC-SHA256 token, consistently, so PSP lines and ledger postings still match; bank remittance and ledger descriptions are reduced to the hashed references they mention; non-PSP counterparties are hashed; PSP counterparties become `STRIPE`/`MOLLIE`/`ADYEN`. Names, addresses and emails never enter the canonical model. Amounts, currencies, dates and account codes are unchanged. The salt is written to `payrecon_salt.txt` next to where you run the command, reused for later months (cross-period refunds keep matching) and must stay with the customer.
 
 ## Stripe test data (roadmap 1.4)
 

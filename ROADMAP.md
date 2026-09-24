@@ -20,9 +20,10 @@ Gate ⛔: every parser has read at least one real file without code changes, or 
 
 ## Phase 3: M1 demo slice
 (Phase 2, contacts, is business-only and runs in parallel.)
+Owner decision 2026-09-24: Phase 3 opened while 1.4 (Stripe report) and the Mollie real file stay open; those two close when the files arrive.
 Gate ⛔: someone other than the owner gets a correct report from their own files in 30 minutes, without help.
 
-- [ ] 3.1 Private-by-design local run, plus an anonymiser (strip names and emails, hash order IDs). The anonymised output must still reconcile to the cent.
+- [x] 3.1 Private-by-design local run, plus an anonymiser (strip names and emails, hash order IDs). The anonymised output must still reconcile to the cent. (`payrecon anonymise` writes a canonical `dataset.json` with salted-HMAC references; `run --folder` accepts it; tests prove identical proofs and breaks and no source identifiers in the bundle.)
 - [ ] 3.2 Upload page with format auto-detection for all sample and synthetic files
 - [ ] 3.3 Review screen: breaks grouped by class; confirm, change or dismiss; comments
 - [ ] 3.4 Excel export of breaks, and a journal-entry file that imports into an Exact trial company

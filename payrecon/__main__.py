@@ -5,6 +5,7 @@
   python -m payrecon run --period 2026-08 --stripe s.csv --mollie m.json --adyen a.csv \
                          --bank camt.xml --ledger ledger.csv --out out/
   python -m payrecon eval --seeds 20
+  python -m payrecon anonymise --folder exports/ --out anon/      # then: run --folder anon/
 """
 from __future__ import annotations
 
@@ -43,6 +44,13 @@ def main(argv=None) -> int:
     r.add_argument("--out", default="out")
     e = sub.add_parser("eval", help="precision/recall on planted breaks across seeds")
     e.add_argument("--seeds", type=int, default=20)
+    an = sub.add_parser("anonymise", help="parse exports locally and write an anonymised dataset.json bundle")
+    an.add_argument("--folder")
+    for k in ("stripe", "mollie", "adyen", "bank", "ledger", "config"):
+        an.add_argument(f"--{k}")
+    an.add_argument("--out", default="anon", help="folder for dataset.json (share this)")
+    an.add_argument("--salt-file", default="payrecon_salt.txt",
+                    help="salt kept by the customer; reused across months, never shared (default: payrecon_salt.txt)")
     a = ap.parse_args(argv)
 
     if a.cmd == "demo":
@@ -71,6 +79,21 @@ def main(argv=None) -> int:
         rep = run_eval(a.seeds)
         print(json.dumps(rep, indent=2))
         return 0 if not rep["failures"] else 1
+    if a.cmd == "anonymise":
+        from .anonymise import anonymise, dump_dataset, load_or_create_salt
+        cfg = Config.load(a.config)
+        ds = load_folder(a.folder, cfg) if a.folder else load(a.stripe, a.mollie, a.adyen, a.bank, a.ledger, cfg)
+        salt = load_or_create_salt(a.salt_file)
+        out = Path(a.out)
+        out.mkdir(parents=True, exist_ok=True)
+        anon = anonymise(ds, cfg, salt)
+        meta = {"records": {"lines": len(anon.lines), "payouts": len(anon.payouts), "bank": len(anon.bank),
+                            "ledger": len(anon.ledger)},
+                "hash": "HMAC-SHA256, 16 hex chars, salted; salt not included",
+                "anonymised_on": date.today().isoformat()}
+        dump_dataset(anon, out / "dataset.json", meta)
+        print(json.dumps({"bundle": str(out / "dataset.json"), "salt_file": a.salt_file, **meta}, indent=2))
+        return 0
     return 2
 
 

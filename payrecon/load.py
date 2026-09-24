@@ -33,6 +33,9 @@ def load(stripe=None, mollie=None, adyen=None, bank=None, ledger=None, cfg: Conf
 def load_folder(folder: str | Path, cfg: Config | None = None) -> Dataset:
     f = Path(folder)
     pick = lambda name: str(f / name) if (f / name).exists() else None  # noqa: E731
+    if pick("dataset.json"):                      # an anonymised bundle (payrecon anonymise)
+        from .anonymise import load_dataset
+        return load_dataset(f / "dataset.json")
     return load(stripe=pick("stripe_payout_reconciliation.csv"), mollie=pick("mollie_settlements.json"),
                 adyen=pick("adyen_settlement_details.csv"), bank=pick("bank_camt053.xml"),
                 ledger=pick("exact_transactionlines.json") or pick("exact_transactions.csv")
