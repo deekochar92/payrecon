@@ -27,6 +27,7 @@ Output: a proof, to the cent, of each PSP clearing account. Every difference is 
 - `payrecon/anonymise.py`: salted-hash anonymiser and the canonical `dataset.json` bundle (`payrecon anonymise`, roadmap 3.1)
 - `payrecon/detect.py`: content-based format detection (roadmap 3.2)
 - `payrecon/web/app.py` + `templates/`: FastAPI upload page and review screen, runs stored under `payrecon_runs/<id>/`
+- `payrecon/example.py`: the hand-checkable worked example shown at `/demo/example` (canonical records, two planted mistakes, arithmetic for the page)
 - `payrecon/review.py`: decisions on breaks, `decisions.json` per run (roadmap 3.3)
 - `payrecon/export.py`: Excel workbook and decision-aware entry selection (roadmap 3.4, optional `[export]` extra)
 - `payrecon/report.py`: HTML report, `journal_entries.csv` in Exact's Import Service layout, breaks JSON

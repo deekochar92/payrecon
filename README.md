@@ -60,6 +60,8 @@ The run page is the review screen (roadmap 3.3): breaks are grouped by class and
 
 `python -m payrecon serve --demo` runs the stateless demo: synthetic months only, no upload, nothing stored on the server, review decisions kept in the visitor's browser. The same app deploys to Vercel from this repo: `main.py` at the repo root exposes `app` for Vercel's FastAPI preset, `vercel.json` pins the Frankfurt region, dependencies come from `pyproject.toml` (Vercel installs from it; `requirements.txt` mirrors them). Connect the GitHub repo in Vercel (it detects FastAPI), deploy; every push to `main` redeploys.
 
+`/demo/example` is the worked example (`payrecon/example.py`): one PSP, five sales, one refund, two payouts and two planted mistakes, written out as a `dataset.json` bundle and run through the normal loader and engine. The page lists every input record, the proof, the breaks and the hand arithmetic, so a reader can confirm the reconciliation line by line; a test pins the figures.
+
 ## Private by design
 
 The engine runs on files, offline: the package imports no network module (a test enforces it), and nothing is uploaded anywhere. When a month has to leave the customer's machine (a hosted demo, a pilot review), send the anonymised bundle instead of the exports:

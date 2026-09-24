@@ -32,6 +32,7 @@ Gate ⛔: someone other than the owner gets a correct report from their own file
 - [x] 3.5 Hosted demo on synthetic data, EU hosting (the owner owns the account)
   - [x] stateless demo app (`serve --demo`, `payrecon/web/demo.py`): no upload, nothing stored, decisions in the browser; Vercel deploy files (root `main.py` for the FastAPI preset, `vercel.json` region fra1, `requirements.txt`). Owner decision 2026-09-24: Vercel, stateless; EU-owned hosting revisited for real data in 6.1.
   - [x] owner connects the repo in Vercel and deploys (project payrecon-ddc8, live 2026-09-24 after three fixes: no `runtime` key in `vercel.json`, no rewrites under the FastAPI preset, web libraries as base dependencies because Vercel installs from `pyproject.toml`)
+  - [x] worked example on the demo (`/demo/example`, owner request 2026-09-24): one PSP, six lines, two payouts, two planted mistakes, every record shown, hand arithmetic next to the engine's proof; figures pinned by `tests/test_example.py`
   - [x] gate test passed 2026-09-24 (owner's report): an outside person ran the hosted demo, decided on a break and downloaded the Exact file without help. Note: this exercised the screens on synthetic data; the "own files" half of the gate repeats with the first pilot's exports in 5.1.
 - [ ] 3.6 Ledger-convention options: per-order vs daily totals, net-of-fee booking, VAT on fees. Add a test for each convention the owner reports from customer calls.
 

@@ -10,7 +10,6 @@ per request from the deterministic engine. There is no upload: real files are pr
 """
 from __future__ import annotations
 
-import io
 import json
 import tempfile
 from datetime import date
@@ -21,12 +20,14 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
+from .. import example
 from ..config import Config
 from ..engine import reconcile
 from ..export import write_xlsx
 from ..load import load_folder
 from ..models import BREAK_LABELS, Result
-from ..report import ORDER, REPORT_CSS, render_html, render_proof, to_json, write_entries
+from ..explain import eur
+from ..report import ORDER, REPORT_CSS, render_breaks, render_html, render_proof, to_json, write_entries
 from ..review import CLASS_CHOICES
 from ..synth import generate
 from .app import TEMPLATES
@@ -53,6 +54,37 @@ def synthetic_result(seed: int) -> tuple[Result, dict]:
                 ("exact_transactionlines.json", "exact_json", "Exact Online TransactionLines (REST JSON)"))],
             "stats": res.stats}
     return res, meta
+
+
+@lru_cache(maxsize=1)
+def example_result() -> tuple[Result, dict]:
+    res = example.run()
+    meta = {"id": "demo-example", "period": "2026-08", "as_of": str(example.AS_OF), "config": "",
+            "files": [{"name": "dataset.json", "kind": "dataset", "label": "payrecon dataset bundle",
+                       "evidence": "hand-written worked example"}], "stats": res.stats}
+    return res, meta
+
+
+def download_body(res: Result, name: str, bundle=None) -> tuple[str, bytes]:
+    """Regenerate a download from the result; `bundle` writes dataset.json when the example asks for it."""
+    cfg = Config()
+    if name in ("reviewed.xlsx", "breaks.xlsx"):
+        with tempfile.NamedTemporaryFile(suffix=".xlsx") as f:
+            write_xlsx(res, f.name, None, cfg)
+            return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", Path(f.name).read_bytes()
+    if name in ("journal_entries.csv", "journal_entries_reviewed.csv", "journal_entries_confirmed.csv"):
+        with tempfile.NamedTemporaryFile(suffix=".csv") as f:
+            write_entries(res, Path(f.name), cfg)
+            return "text/csv", Path(f.name).read_bytes()
+    if name == "report.html":
+        return "text/html", render_html(res).encode()
+    if name == "breaks.json":
+        return "application/json", json.dumps(to_json(res), indent=2, default=str).encode()
+    if name == "dataset.json" and bundle:
+        with tempfile.NamedTemporaryFile(suffix=".json") as f:
+            bundle(f.name)
+            return "application/json", Path(f.name).read_bytes()
+    raise HTTPException(404)
 
 
 def result_context(res: Result, meta: dict) -> dict:
@@ -91,6 +123,24 @@ def create_demo_app() -> FastAPI:
     def refused(run_id: str = ""):
         raise HTTPException(403, "The hosted demo runs on synthetic data only; use `payrecon serve` locally for your own files.")
 
+    @app.get("/demo/example", response_class=HTMLResponse)
+    def worked_example(request: Request):
+        res, meta = example_result()
+        sums = {p.payout_id: "".join((" − " if l.net < 0 else " + ") + str(abs(l.net))
+                                     for l in example.LINES if l.payout_id == p.payout_id).lstrip(" +")
+                for p in example.PAYOUTS}
+        return page(request, "example.html", run=meta, lines=example.LINES, payouts=example.PAYOUTS,
+                    bank=example.BANK, ledger=example.LEDGER, clearing=example.CLEARING, sums=sums,
+                    a=example.arithmetic(), planted=example.PLANTED, eur=eur,
+                    proof=render_proof(res), breaks=render_breaks(res))
+
+    @app.get("/demo/example/{name}")
+    def worked_example_download(name: str):
+        res, meta = example_result()
+        media, body = download_body(res, name, bundle=example.write_bundle)
+        return Response(body, media_type=media,
+                        headers={"Content-Disposition": f'attachment; filename="{meta["id"]}-{name}"'})
+
     @app.get("/demo/{seed}", response_class=HTMLResponse)
     def show(request: Request, seed: str):
         res, meta = synthetic_result(seed_of(seed))
@@ -99,24 +149,7 @@ def create_demo_app() -> FastAPI:
     @app.get("/demo/{seed}/{name}")
     def download(seed: str, name: str):
         res, meta = synthetic_result(seed_of(seed))
-        cfg = Config()
-        if name in ("reviewed.xlsx", "breaks.xlsx"):
-            buf = io.BytesIO()
-            with tempfile.NamedTemporaryFile(suffix=".xlsx") as f:
-                write_xlsx(res, f.name, None, cfg)
-                buf.write(Path(f.name).read_bytes())
-            media, body = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", buf.getvalue()
-        elif name in ("journal_entries.csv", "journal_entries_reviewed.csv", "journal_entries_confirmed.csv"):
-            with tempfile.NamedTemporaryFile(suffix=".csv") as f:
-                write_entries(res, Path(f.name), cfg)
-                body = Path(f.name).read_bytes()
-            media = "text/csv"
-        elif name == "report.html":
-            media, body = "text/html", render_html(res).encode()
-        elif name == "breaks.json":
-            media, body = "application/json", json.dumps(to_json(res), indent=2, default=str).encode()
-        else:
-            raise HTTPException(404)
+        media, body = download_body(res, name)
         return Response(body, media_type=media,
                         headers={"Content-Disposition": f'attachment; filename="{meta["id"]}-{name}"'})
 
