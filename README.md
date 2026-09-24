@@ -78,7 +78,7 @@ What the bundle contains: canonical records only. Every reference (order ids, PS
 ```bash
 export STRIPE_SECRET_KEY=sk_test_...     # test key only; live keys are refused
 python scripts/stripe_seed.py --dry-run  # show what would be created
-python scripts/stripe_seed.py            # once a day for three days: ~10 payments (some GBP), refunds, one dispute
+python scripts/stripe_seed.py            # once a day for three days (days count in Europe/Amsterdam): ~10 payments (some GBP), refunds, one dispute
 python scripts/stripe_seed.py --report   # then: Reporting API if allowed in test mode, else Dashboard steps
 ```
 

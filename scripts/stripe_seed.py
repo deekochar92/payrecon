@@ -10,7 +10,8 @@ owner can download a real itemized payout reconciliation report and we can fix p
 Each daily run creates ~10 card payments (about 1 in 5 in GBP, settled in EUR), refunds one or two payments
 from earlier runs (one partial) and, on the first run, one charge that Stripe immediately disputes. Every
 object carries metadata order_id=ORD-... and payrecon_seed=1. Requests use idempotency keys derived from
-the run label (today's date by default), so re-running the same day creates nothing twice.
+the run label (today's date in Europe/Amsterdam by default), so re-running the same day creates nothing twice;
+refund keys also name the payment they refund, so a re-run that finds new refund targets is safe.
 
 Stdlib only. Stripe's test payment-method tokens are used, never card numbers:
   pm_card_bypassPending   funds go straight to the available balance, so the next automatic payout takes them
@@ -28,9 +29,10 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 API = "https://api.stripe.com/v1"
 REPORT_COLUMNS = ["automatic_payout_id", "automatic_payout_effective_at", "available_on", "balance_transaction_id",
@@ -40,6 +42,16 @@ REPORT_COLUMNS = ["automatic_payout_id", "automatic_payout_effective_at", "avail
 
 
 # ---------------------------------------------------------------- plan (pure, testable)
+def run_label(now: datetime | None = None) -> str:
+    """The owner's calendar day (Europe/Amsterdam), not the runner's UTC day: a run at 00:20 local is a new day."""
+    now = now or datetime.now(timezone.utc)
+    return now.astimezone(ZoneInfo("Europe/Amsterdam")).date().isoformat()
+
+
+def refund_key(label: str, payment_intent: str, full: bool) -> str:
+    return f"payrecon-{label}-re-{payment_intent}-{'full' if full else 'part'}"
+
+
 def plan(label: str, n_payments: int = 10, gbp_every: int = 5, dispute: bool = False) -> list[dict]:
     """Deterministic list of payments for one run. Amounts in cents; order ids carry the run label."""
     rng = random.Random(label)
@@ -190,9 +202,9 @@ def run(s: Stripe, label: str, n: int, out_dir: Path, first_run: bool | None) ->
         rf = s.call("POST", "/refunds", {"payment_intent": pi["id"], "amount": amount,
                                          "metadata": {"order_id": pi["metadata"]["order_id"], "payrecon_seed": "1",
                                                       "partial": None if full else "1"}},
-                    idem=f"payrecon-{label}-re-{j}")
+                    idem=refund_key(label, pi["id"], full))
         s.call("POST", f"/payment_intents/{pi['id']}", {"metadata": {"refunded": "1"}},
-               idem=f"payrecon-{label}-flag-{j}")
+               idem=f"payrecon-{label}-flag-{pi['id']}")
         print(f"  refund {'full   ' if full else 'partial'} {pi['metadata']['order_id']:<14} "
               f"{money(amount, pi['currency']):>14}  {rf['id']}")
         created["refunds"].append({"order_id": pi["metadata"]["order_id"], "amount": amount,
@@ -231,7 +243,7 @@ def dashboard() -> None:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--label", default=date.today().isoformat(), help="run label / idempotency scope (default: today)")
+    ap.add_argument("--label", default=run_label(), help="run label / idempotency scope (default: today in Europe/Amsterdam)")
     ap.add_argument("--payments", type=int, default=10, help="payments per run (default 10)")
     ap.add_argument("--first-run", action="store_true", help="force the disputed charge (default: when no earlier seed exists)")
     ap.add_argument("--fix-schedule", action="store_true", default=True, help="set the test payout schedule to daily if needed (default)")

@@ -38,3 +38,13 @@ def test_main_requires_key(monkeypatch):
     monkeypatch.delenv("STRIPE_SECRET_KEY", raising=False)
     with pytest.raises(SystemExit):
         seed.main([])
+
+
+def test_run_label_follows_amsterdam_day_and_refund_keys_name_the_payment():
+    from datetime import datetime, timezone
+    refund_key, run_label = seed.refund_key, seed.run_label
+    # 22:20 UTC on 24 Sep is 00:20 on 25 Sep in Amsterdam: a new seed day, new idempotency keys
+    assert run_label(datetime(2026, 9, 24, 22, 20, tzinfo=timezone.utc)) == "2026-09-25"
+    assert run_label(datetime(2026, 9, 24, 21, 20, tzinfo=timezone.utc)) == "2026-09-24"
+    assert refund_key("2026-09-25", "pi_a", True) != refund_key("2026-09-25", "pi_b", True)
+    assert refund_key("2026-09-25", "pi_a", True) != refund_key("2026-09-25", "pi_a", False)
