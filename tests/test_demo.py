@@ -52,7 +52,7 @@ def test_nothing_is_written_outside_temp(tmp_path, monkeypatch):
 
 def test_vercel_entry_point_imports():
     import importlib.util
-    spec = importlib.util.spec_from_file_location("vercel_index", Path(__file__).parent.parent / "api" / "index.py")
+    spec = importlib.util.spec_from_file_location("vercel_main", Path(__file__).parent.parent / "main.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     assert mod.app.title == "payrecon demo" and os.environ.get("PAYRECON_DEMO") == "1"

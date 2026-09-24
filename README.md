@@ -58,7 +58,7 @@ The run page is the review screen (roadmap 3.3): breaks are grouped by class and
 
 ## Hosted demo (roadmap 3.5)
 
-`python -m payrecon serve --demo` runs the stateless demo: synthetic months only, no upload, nothing stored on the server, review decisions kept in the visitor's browser. The same app deploys to Vercel from this repo: `api/index.py` is the entry point, `vercel.json` pins the Frankfurt region and includes the `payrecon/` package in the function bundle, `requirements.txt` lists the web dependencies. Connect the GitHub repo in Vercel, keep the defaults (framework: Other), deploy; every push to `main` redeploys.
+`python -m payrecon serve --demo` runs the stateless demo: synthetic months only, no upload, nothing stored on the server, review decisions kept in the visitor's browser. The same app deploys to Vercel from this repo: `main.py` at the repo root exposes `app` for Vercel's FastAPI preset, `vercel.json` pins the Frankfurt region, `requirements.txt` lists the web dependencies. Connect the GitHub repo in Vercel (it detects FastAPI), deploy; every push to `main` redeploys.
 
 ## Private by design
 
