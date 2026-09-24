@@ -69,3 +69,38 @@ def test_missing_bank_statement_marks_everything_in_transit_or_missing(month):
     res = reconcile(replace(ds, bank=[]), START, END, AS_OF)
     classes = {b.cls for b in res.breaks}
     assert BreakClass.MISSING_PAYOUT in classes
+
+
+def test_exact_csv_export_reconciles_like_the_rest_json(month, tmp_path_factory):
+    """The generator writes the same ledger as REST JSON and as Exact's Transactions CSV export; both
+    must give the same breaks and proofs. The CSV has no YourRef column, so the order reference comes
+    from the description via cfg.reference_pattern."""
+    from payrecon.load import load
+    d = tmp_path_factory.mktemp("csv")
+    generate(11, d)
+    cfg = Config(reference_pattern=r"ORD-\d+")
+    via_json = reconcile(load(ledger=str(d / "exact_transactionlines.json"), cfg=cfg), START, END, AS_OF, cfg)
+    via_csv = reconcile(load(ledger=str(d / "exact_transactions.csv"), cfg=cfg), START, END, AS_OF, cfg)
+    key = lambda r: [(b.cls, b.psp, b.key, b.amount, b.proof_effect) for b in r.breaks]  # noqa: E731
+    assert key(via_csv) == key(via_json) and via_csv.proofs == via_json.proofs
+    truth, ds = month
+    full = reconcile(replace(ds, ledger=load(ledger=str(d / "exact_transactions.csv"), cfg=cfg).ledger),
+                     START, END, AS_OF, cfg)
+    sc = score(full, truth)
+    assert all(v["fn"] == 0 and v["fp"] == 0 and v["amount_errors"] == 0 for v in sc.values()), sc
+
+
+def test_journal_entries_file_uses_exact_import_layout(month, tmp_path):
+    import csv
+    from payrecon.report import ENTRY_COLUMNS, write_entries
+    _, ds = month
+    res = reconcile(ds, START, END, AS_OF)
+    write_entries(res, tmp_path / "je.csv", Config())
+    with open(tmp_path / "je.csv", encoding="utf-8-sig", newline="") as f:
+        rows = list(csv.DictReader(f, delimiter=";"))
+    assert list(rows[0]) == ENTRY_COLUMNS and rows and rows[0]["Journal"] == "90"
+    by_entry = {}
+    for r in rows:
+        assert len(r["Description"]) <= 60 and r["GLAccount"] and len(r["EntryDate"].split("-")[2]) == 4
+        by_entry[r["EntryNumber"]] = by_entry.get(r["EntryNumber"], Decimal("0")) + Decimal(r["Amount FC"].replace(",", "."))
+    assert all(v == 0 for v in by_entry.values())   # debit positive, credit negative: every entry sums to 0

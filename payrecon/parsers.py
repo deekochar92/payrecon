@@ -5,13 +5,16 @@ Formats follow the providers' public documentation:
 - Mollie: Settlements API objects with embedded payments/refunds/chargebacks, exported as JSON.
 - Adyen: Settlement details report, CSV.
 - Bank: ISO 20022 camt.053 XML (any version; namespace-agnostic).
-- Ledger: generic CSV export of the clearing and bank accounts.
-Column names are based on the documentation and MUST be checked against a real export
-before a pilot; every mapping lives in one place per parser so fixes are local.
+- Ledger: generic CSV export of the clearing and bank accounts, Exact Online REST TransactionLines
+  JSON, or an Exact Online Import/Export > Transactions CSV export.
+Every mapping lives in one place per parser so fixes are local. Verified against real files so far
+(see tests/test_official_samples.py): Adyen published sample report, ABN AMRO camt.053 sample,
+Exact Online trial exports. Stripe and Mollie still follow the documentation only.
 """
 from __future__ import annotations
 
 import csv
+import io
 import json
 import re
 import xml.etree.ElementTree as ET
@@ -226,25 +229,56 @@ def _strip_ns(root: ET.Element) -> ET.Element:
     return root
 
 
+# Dutch banks (ABN AMRO, Rabobank, ING) put a "/TAG/value/TAG/value" string in AddtlNtryInf; it is the
+# only place with a counterparty name or remittance text on entries that carry no NtryDtls.
+_ADDTL_TAGS = re.compile(r"/(TRTP|RTYP|IBAN|BIC|NAME|REMI|EREF|MARF|CSID|RTRN|PREF|NRTX|PIND)/")
+
+
+def _addtl(e: ET.Element) -> dict:
+    text = (e.findtext("AddtlNtryInf") or "").strip()
+    parts = _ADDTL_TAGS.split(text)
+    tags = {parts[i]: parts[i + 1].strip() for i in range(1, len(parts) - 1, 2)}
+    tags["_raw"] = text
+    return tags
+
+
 def parse_camt053(path: str | Path) -> list[BankLine]:
+    """ISO 20022 camt.053 (any version). Only booked entries (Sts BOOK) count; pending ones are skipped.
+
+    AcctSvcrRef is not unique within a statement (ABN AMRO reuses it for a batch and its single-item
+    twin), so line_id gets a suffix on repeats. Counterparty and remittance fall back, in order, to the
+    structured creditor reference (Strd/CdtrRefInf/Ref) and the /NAME/ and /REMI/ tags in AddtlNtryInf.
+    """
     root = _strip_ns(ET.parse(path).getroot())
     out: list[BankLine] = []
+    seen: dict[str, int] = defaultdict(int)
     for stmt in root.iter("Stmt"):
         for n, e in enumerate(stmt.iter("Ntry")):
+            sts = (e.findtext("Sts/Cd") or e.findtext("Sts") or "BOOK").strip()
+            if sts != "BOOK":
+                continue
             amt_el = e.find("Amt")
             amt = _m(amt_el.text)
             if e.findtext("CdtDbtInd") == "DBIT":
                 amt = -amt
             bd = e.find("BookgDt")
             d = _d(bd.findtext("Dt") or bd.findtext("DtTm"))
+            addtl = _addtl(e)
             name = ""
             for path_ in ("NtryDtls/TxDtls/RltdPties/Dbtr/Nm", "NtryDtls/TxDtls/RltdPties/Dbtr/Pty/Nm",
-                          "NtryDtls/TxDtls/RltdPties/Cdtr/Nm"):
+                          "NtryDtls/TxDtls/RltdPties/Cdtr/Nm", "NtryDtls/TxDtls/RltdPties/Cdtr/Pty/Nm"):
                 name = e.findtext(path_) or name
                 if name:
                     break
+            name = name or addtl.get("NAME", "")
             rmt = " ".join(t.text or "" for t in e.iter("Ustrd")).strip()
+            if not rmt:
+                rmt = " ".join((t.text or "").strip() for t in e.iterfind("NtryDtls/TxDtls/RmtInf/Strd/CdtrRefInf/Ref"))
+            rmt = rmt.strip() or addtl.get("REMI") or ("" if "NAME" in addtl else addtl["_raw"])
             ref = e.findtext("AcctSvcrRef") or f"ntry-{n}"
+            seen[ref] += 1
+            if seen[ref] > 1:
+                ref = f"{ref}-{seen[ref]}"
             out.append(BankLine(line_id=ref, booking_date=d, amount=amt,
                                 currency=amt_el.get("Ccy", "EUR"), counterparty=name,
                                 remittance=rmt, bank_reference=e.findtext("NtryDtls/TxDtls/Refs/EndToEndId") or ""))
@@ -252,8 +286,9 @@ def parse_camt053(path: str | Path) -> list[BankLine]:
 
 
 # ---------------------------------------------------------------- Ledger
+_OPENING = re.compile(r"beginsaldo|beginbalans|opening balance", re.I)   # Exact NL: "Beginbalans"
 _KEYWORDS = [
-    (re.compile(r"beginsaldo|opening balance", re.I), Category.OPENING),
+    (_OPENING, Category.OPENING),
     (re.compile(r"chargeback|dispute|terugboeking", re.I), Category.CHARGEBACK),
     (re.compile(r"kosten|fee|commission", re.I), Category.FEE),
     (re.compile(r"uitbetaling|payout|settlement", re.I), Category.PAYOUT),
@@ -264,7 +299,7 @@ _KEYWORDS = [
 
 
 def _category(offset: str, amount: Decimal, description: str, cfg: Config) -> Category:
-    if re.search(r"beginsaldo|opening balance", description, re.I):
+    if _OPENING.search(description):
         return Category.OPENING
     mapped = cfg.offset_categories.get(offset.strip()) if offset else None
     if mapped == "sale_or_refund":
@@ -302,6 +337,33 @@ def _exact_date(v) -> date:
     return _d(str(v)[:10])
 
 
+def _entry_category(others: list[tuple[str, Decimal]], amt: Decimal, desc: str, cfg: Config,
+                    explicit_offset: str = "") -> Category:
+    """Category of a clearing-account line from the rest of its entry: (gl code, amount) pairs.
+
+    A bank-statement entry in Exact holds many lines (the sample export has one with 17), so among the
+    mapped offset accounts the line that mirrors our amount wins; otherwise the first mapped one.
+    """
+    if explicit_offset:
+        return _category(explicit_offset, amt, desc, cfg)
+    mapped = [(code, a) for code, a in others if code in cfg.offset_categories]
+    if mapped:
+        code = next((c for c, a in mapped if a == -amt), mapped[0][0])
+        return _category(code, amt, desc, cfg)
+    return _category("", amt, desc, cfg)
+
+
+def _reference(explicit: str, desc: str, cfg: Config) -> str:
+    """YourRef when the export has it; else the order reference found in the description."""
+    if explicit.strip():
+        return explicit.strip()
+    if cfg.reference_pattern:
+        m = re.search(cfg.reference_pattern, desc)
+        if m:
+            return m.group(1) if m.groups() else m.group(0)
+    return ""
+
+
 def parse_exact_transactionlines(path: str | Path, cfg: Config) -> list[LedgerPosting]:
     """Exact Online REST financialtransaction/TransactionLines (OData v2 JSON: {"d": {"results": [...]}}).
 
@@ -326,18 +388,105 @@ def parse_exact_transactionlines(path: str | Path, cfg: Config) -> list[LedgerPo
             if int(r.get("Type") or 0) == 10:
                 cat = Category.OPENING
             else:
-                cat = None
-                for o in rs:
-                    oc = str(o["GLAccountCode"]).strip()
-                    if o is r or oc == code:
-                        continue
-                    if oc in cfg.offset_categories:
-                        cat = _category(oc, amt, desc, cfg)
-                        break
-                if cat is None:
-                    cat = _category("", amt, desc, cfg)
+                others = [(str(o["GLAccountCode"]).strip(), money(o["AmountDC"])) for o in rs if o is not r]
+                cat = _entry_category([(c, a) for c, a in others if c != code], amt, desc, cfg)
             out.append(LedgerPosting(
                 posting_id=f"{r.get('EntryNumber')}-{r.get('LineNumber')}", account=code,
                 date=_exact_date(r["Date"]), amount=amt, currency=r.get("Currency") or cfg.ledger_currency,
-                reference=str(r.get("YourRef") or "").strip(), description=desc, category=cat))
+                reference=_reference(str(r.get("YourRef") or ""), desc, cfg), description=desc, category=cat))
+    return out
+
+
+# ---------------------------------------------------------------- Exact Online CSV export (Import/Export > Transactions)
+# Verified against an Exact Online trial export (tests/fixtures/exact_transactions_export.csv):
+# UTF-16 LE with BOM, tab-separated, every field quoted, dates dd-mm-yyyy, amounts in the
+# administration's locale ("21.078,00", negatives as " -55.000,00"), and a combined column such as
+# "GLAccountCodeDescription" exported as two columns, "...Code" and "...Description".
+_EXACT_COLUMNS = {
+    "gl": ("GLAccountCode", "GLAccountCodeDescriptionCode", "GLAccount"),
+    "amount": ("AmountDC", "Amount"),
+    "date": ("EntryDate", "Date"),
+    "entry": ("EntryNumber", "EntryID"),
+    "description": ("Description",),
+    "yourref": ("YourRef",),
+    "offset": ("OffsetGLCode", "OffsetGLCodeDescriptionCode"),
+    "type": ("TransactionType", "Type"),
+    "line": ("LineNumber",),
+    "currency": ("Currency",),
+}
+
+
+def read_exact_export(path: str | Path) -> list[dict]:
+    """Rows of an Exact Online CSV export, whatever its encoding (UTF-16 or UTF-8) and delimiter."""
+    raw = Path(path).read_bytes()
+    if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        text = raw.decode("utf-16")
+    else:
+        text = raw.decode("utf-8-sig")
+    head = text.split("\n", 1)[0]
+    delim = "\t" if "\t" in head else ";" if head.count(";") > head.count(",") else ","
+    rows = list(csv.DictReader(io.StringIO(text, newline=""), delimiter=delim))
+    return [{(k or "").strip().replace(" ", ""): (v or "") for k, v in r.items()} for r in rows]
+
+
+def is_exact_export(path: str | Path) -> bool:
+    try:
+        cols = read_exact_export(path)[0].keys() if Path(path).stat().st_size else []
+    except (UnicodeDecodeError, IndexError):
+        return False
+    return any(c in cols for c in _EXACT_COLUMNS["amount"]) and any(c in cols for c in _EXACT_COLUMNS["gl"])
+
+
+def _exact_amount(s: str) -> Decimal:
+    """'21.078,00', ' -55.000,00', '1,234.56', '1234.56' -> Decimal. AmountDC always carries 2 decimals,
+    so a lone separator followed by exactly 3 digits is a thousands separator."""
+    s = s.replace("\xa0", "").replace(" ", "").strip()
+    if not s:
+        return Decimal("0.00")
+    if "," in s and "." in s:
+        dec = "," if s.rfind(",") > s.rfind(".") else "."
+        s = s.replace("." if dec == "," else ",", "").replace(",", ".")
+    elif "," in s:
+        s = s.replace(",", "") if re.search(r",\d{3}$", s) else s.replace(",", ".")
+    elif re.search(r"\.\d{3}$", s):
+        s = s.replace(".", "")
+    return money(s)
+
+
+def parse_exact_csv(path: str | Path, cfg: Config) -> list[LedgerPosting]:
+    """Exact Online Import/Export > Transactions CSV. Same entry logic as the REST parser: lines sharing
+    an EntryNumber form one booking; the clearing line's category comes from its offset lines. The
+    export's column set is user-chosen, so every column but gl code, amount, date and entry is optional
+    (OffsetGLCode, TransactionType, YourRef and LineNumber are used when present)."""
+    rows = read_exact_export(path)
+    if not rows:
+        return []
+    cols = {k: next((c for c in cands if c in rows[0]), None) for k, cands in _EXACT_COLUMNS.items()}
+    missing = [k for k in ("gl", "amount", "date", "entry") if cols[k] is None]
+    if missing:
+        raise ValueError(f"Exact export lacks columns for {missing}; header is {sorted(rows[0])}")
+    get = lambda r, k: r.get(cols[k], "") if cols[k] else ""  # noqa: E731
+    by_entry: dict[str, list[dict]] = defaultdict(list)
+    for r in rows:
+        by_entry[get(r, "entry").strip()].append(r)
+    clearing = set(cfg.clearing_accounts.values())
+    out: list[LedgerPosting] = []
+    for entry, rs in by_entry.items():
+        for i, r in enumerate(rs, start=1):
+            code = get(r, "gl").strip()
+            if code not in clearing:
+                continue
+            amt = _exact_amount(get(r, "amount"))
+            desc = get(r, "description").strip()
+            if get(r, "type").strip() == "10":
+                cat = Category.OPENING
+            else:
+                others = [(get(o, "gl").strip(), _exact_amount(get(o, "amount"))) for o in rs if o is not r]
+                cat = _entry_category([(c, a) for c, a in others if c != code], amt, desc, cfg,
+                                      explicit_offset=get(r, "offset").strip())
+            line_no = get(r, "line").strip() or str(i)
+            out.append(LedgerPosting(
+                posting_id=f"{entry}-{line_no}", account=code, date=_d(get(r, "date")), amount=amt,
+                currency=get(r, "currency").strip() or cfg.ledger_currency,
+                reference=_reference(get(r, "yourref"), desc, cfg), description=desc, category=cat))
     return out

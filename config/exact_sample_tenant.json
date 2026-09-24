@@ -1,0 +1,32 @@
+{
+  "ledger_currency": "EUR",
+  "clearing_accounts": {"stripe": "1105", "mollie": "1106", "adyen": "1107"},
+  "bank_account": "1021",
+  "accounts": {
+    "receivables": "1300",
+    "psp_fees": "4406",
+    "bank_charges": "4406",
+    "chargeback_losses": "4409",
+    "sales_returns": "8000",
+    "fx_result": "9999",
+    "suspense": "1060",
+    "psp_reserve": "1150"
+  },
+  "offset_categories": {
+    "1300": "sale_or_refund",
+    "8000": "sale_or_refund",
+    "8004": "sale_or_refund",
+    "4406": "fee",
+    "4409": "chargeback",
+    "1021": "payout",
+    "9999": "fx"
+  },
+  "counterparty_aliases": {
+    "stripe": ["STRIPE"],
+    "mollie": ["MOLLIE"],
+    "adyen": ["ADYEN"]
+  },
+  "reference_pattern": "\\b(ORD-\\d+)\\b",
+  "memorial_journal": "90",
+  "csv_decimal_separator": ","
+}

@@ -42,6 +42,12 @@ class Config:
         "mollie": ["MOLLIE"],
         "adyen": ["ADYEN"],
     })
+    # regex that finds the webshop order reference in a ledger description when the export has no
+    # YourRef column (Exact's Transactions CSV export by default); group 1 if present, else the match
+    reference_pattern: str | None = None
+    # journal entries file (Exact Import Service layout): memorial journal code and number format
+    memorial_journal: str = "90"
+    csv_decimal_separator: str = ","
     payout_arrival_window_days: int = 5
     missing_after_business_days: int = 3
     max_payouts_per_bank_credit: int = 4

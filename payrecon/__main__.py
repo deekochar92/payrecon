@@ -65,7 +65,7 @@ def main(argv=None) -> int:
         as_of = date.fromisoformat(a.as_of) if a.as_of else date.today()
         ds = load_folder(a.folder, cfg) if a.folder else load(a.stripe, a.mollie, a.adyen, a.bank, a.ledger, cfg)
         res = reconcile(ds, start, end, as_of, cfg)
-        print(json.dumps({"stats": res.stats, "outputs": write_all(res, a.out)}, indent=2))
+        print(json.dumps({"stats": res.stats, "outputs": write_all(res, a.out, cfg)}, indent=2))
         return 0
     if a.cmd == "eval":
         rep = run_eval(a.seeds)
