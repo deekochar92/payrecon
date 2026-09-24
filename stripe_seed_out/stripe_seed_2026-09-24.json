@@ -1,0 +1,80 @@
+{
+  "label": "2026-09-24",
+  "payments": [
+    {
+      "order_id": "ORD-2026092401",
+      "amount": 16459,
+      "currency": "eur",
+      "payment_intent": "pi_3UJCiSHcUoWiKHFq0dObPRGz"
+    },
+    {
+      "order_id": "ORD-2026092402",
+      "amount": 3039,
+      "currency": "eur",
+      "payment_intent": "pi_3UJCiSHcUoWiKHFq1KKAtXLt"
+    },
+    {
+      "order_id": "ORD-2026092403",
+      "amount": 2131,
+      "currency": "eur",
+      "payment_intent": "pi_3UJCiTHcUoWiKHFq1jnInIvI"
+    },
+    {
+      "order_id": "ORD-2026092404",
+      "amount": 18836,
+      "currency": "eur",
+      "payment_intent": "pi_3UJCiUHcUoWiKHFq0SFPCwOX"
+    },
+    {
+      "order_id": "ORD-2026092405",
+      "amount": 6369,
+      "currency": "gbp",
+      "payment_intent": "pi_3UJCiVHcUoWiKHFq0Nq9tD0O"
+    },
+    {
+      "order_id": "ORD-2026092406",
+      "amount": 17460,
+      "currency": "eur",
+      "payment_intent": "pi_3UJCiWHcUoWiKHFq0g7ChGnp"
+    },
+    {
+      "order_id": "ORD-2026092407",
+      "amount": 21006,
+      "currency": "eur",
+      "payment_intent": "pi_3UJCiXHcUoWiKHFq1Yn9qZqD"
+    },
+    {
+      "order_id": "ORD-2026092408",
+      "amount": 15625,
+      "currency": "eur",
+      "payment_intent": "pi_3UJCiYHcUoWiKHFq1lD5zrzL"
+    },
+    {
+      "order_id": "ORD-2026092409",
+      "amount": 18136,
+      "currency": "eur",
+      "payment_intent": "pi_3UJCiZHcUoWiKHFq1vHFnpZL"
+    },
+    {
+      "order_id": "ORD-2026092410",
+      "amount": 3137,
+      "currency": "gbp",
+      "payment_intent": "pi_3UJCiZHcUoWiKHFq0ZgRrW3G"
+    }
+  ],
+  "refunds": [
+    {
+      "order_id": "ORD-2026092401",
+      "amount": 16459,
+      "currency": "eur",
+      "refund": "re_3UJCiSHcUoWiKHFq093pVPlh",
+      "partial": false
+    }
+  ],
+  "dispute": {
+    "order_id": "ORD-2026092499",
+    "amount": 6198,
+    "currency": "eur",
+    "payment_intent": "pi_3UJCiaHcUoWiKHFq1ZCKNDSO"
+  }
+}
