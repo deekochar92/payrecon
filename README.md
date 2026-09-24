@@ -49,6 +49,8 @@ python scripts/stripe_seed.py            # once a day for three days: ~10 paymen
 python scripts/stripe_seed.py --report   # then: Reporting API if allowed in test mode, else Dashboard steps
 ```
 
+No terminal needed: add the test key as repository secret `STRIPE_TEST_MODE` and use Actions > "stripe seed" > Run workflow (mode `dry-run`, then `seed` once a day for three days, then `report`); seed runs commit their json to the branch.
+
 Each run writes `stripe_seed_out/stripe_seed_<date>.json` with the order ids and Stripe ids; keep it next to the downloaded itemized payout reconciliation CSV, they become the fixture and its ground truth.
 
 ## Ledger inputs
