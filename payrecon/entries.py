@@ -41,13 +41,17 @@ def entry_for(b: Break, f: dict, cfg: Config) -> ProposedEntry | None:
             lines.append(JournalLine(a["psp_fees"], fee, Z, desc + " (fee)"))
         lines.append(JournalLine(clr, Z, f["total"], desc))
         return ProposedEntry(ls[0].event_date, b.key, desc, lines)
+    # Receivables (1300) is a sub-ledger in Exact: a memorial line on it needs a customer relation, which a
+    # correcting entry cannot know (found in the 3.4 import test). Sale-side corrections therefore go to the
+    # suspense account, from where the finance user matches them to the open item in the ERP.
     if c == BreakClass.SALE_UNBOOKED:
         l = f["line"]
-        return _two(l.event_date, l.merchant_reference, f"{name} sale order {l.merchant_reference} (review)",
-                    clr, a["receivables"], l.gross)
+        return _two(l.event_date, l.merchant_reference, f"{name} receipt order {l.merchant_reference} (match to invoice)",
+                    clr, a["suspense"], l.gross)
     if c == BreakClass.DUPLICATE_POSTING:
         x = f["posting"]
-        return _two(x.date, x.reference, f"Reverse duplicate {x.posting_id}", a["receivables"], clr, x.amount)
+        return _two(x.date, x.reference, f"Reverse duplicate {x.posting_id} (match to invoice)", a["suspense"], clr,
+                    x.amount)
     if c == BreakClass.AMOUNT_MISMATCH:
         gap = f["payout"].amount - f["bank"].amount
         if gap > 0:

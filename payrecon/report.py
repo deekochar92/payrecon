@@ -73,7 +73,8 @@ def write_entries(res: Result, path: Path, cfg: Config | None = None, decisions:
     n = 0
     with open(path, "w", newline="", encoding="utf-8-sig") as f:
         w = csv.writer(f, delimiter=";")
-        w.writerow(ENTRY_COLUMNS)
+        if cfg.csv_header_row:
+            w.writerow(ENTRY_COLUMNS)
         for n, (_bid, b) in enumerate(entries_to_book(res, decisions, confirmed_only), start=1):
             d = b.entry.date or res.period_end
             for l in b.entry.lines:

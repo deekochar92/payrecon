@@ -98,7 +98,7 @@ For the Exact layouts, lines sharing an entry form one booking; a clearing-accou
 
 ## Journal entries file
 
-`journal_entries.csv` follows Exact Online's Import/Export (CSV) > Journal entries (Import Service) layout: `EntryNumber;Journal;Year;Period;EntryDate;GLAccount;Description;Amount FC;Remarks`, semicolon-separated, `dd-mm-yyyy`, `Amount FC` signed (debit positive) with the decimal separator from the tenant config. Importing it into a trial company is roadmap step 3.4.
+`journal_entries.csv` follows Exact Online's Import/Export (CSV) > Journal entries (Import Service) layout: `EntryNumber;Journal;Year;Period;EntryDate;GLAccount;Description;Amount FC;Remarks`, semicolon-separated, `dd-mm-yyyy`, `Amount FC` signed (debit positive) with the decimal separator from the tenant config. In Exact's wizard (Import/Export > Financial > Memorial entries > Import) choose: no header lines per booking, new booking at a changing value in column 1, separator `;`, decimal `,`, and skip the first line (or set `csv_header_row` to false in the tenant config). Sale-side corrections are posted to the suspense account, not to Debiteuren: Exact requires a customer relation on sub-ledger lines, which a correcting entry cannot supply; the finance user matches the suspense posting to the open item.
 
 ## Known limits (M0)
 

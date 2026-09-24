@@ -48,6 +48,7 @@ class Config:
     # journal entries file (Exact Import Service layout): memorial journal code and number format
     memorial_journal: str = "90"
     csv_decimal_separator: str = ","
+    csv_header_row: bool = True   # Exact's import wizard imports line 1 as data unless told to skip it
     payout_arrival_window_days: int = 5
     missing_after_business_days: int = 3
     max_payouts_per_bank_credit: int = 4
