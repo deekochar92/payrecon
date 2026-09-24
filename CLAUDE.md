@@ -33,7 +33,7 @@ Output: a proof, to the cent, of each PSP clearing account. Every difference is 
 
 ## Current step (update when it changes)
 Phase 1, format validation. 1.5 is done for Adyen, camt.053 and Exact Online. Open:
-- 1.4: Stripe test mode. `scripts/stripe_seed.py` is written; the owner runs it (once a day, three days) and downloads the itemized payout reconciliation report. Then run `parse_stripe` against that file, check it against the `stripe_seed_*.json` ground truth, and add both as fixtures (this closes 1.5 for Stripe). Watch for: `payment_metadata[order_id]` only present if the column was selected, `automatic_payout_id` empty for manual payouts, GBP rows with `customer_facing_currency=gbp` and `currency=eur`.
+- 1.4: Stripe test mode. `scripts/stripe_seed.py` is written; the owner runs it (once a day, three days) and downloads the itemized payout reconciliation report. Then run `parse_stripe` against that file, check it against the `stripe_seed_*.json` ground truth, and add both as fixtures (this closes 1.5 for Stripe). Day 1 seeded on 2026-09-24 (see `stripe_seed_out/`); the sandbox's payout schedule was switched to daily automatic via live mode. Watch for: `payment_metadata[order_id]` only present if the column was selected, `automatic_payout_id` empty for manual payouts, GBP rows with `customer_facing_currency=gbp` and `currency=eur`.
 - Mollie has no real file yet; a settlement export from a Mollie test account would close it.
 
 Verified against real files:
