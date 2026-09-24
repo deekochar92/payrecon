@@ -4,9 +4,12 @@
 Multi-PSP payout reconciliation for EU mid-market finance teams. Inputs:
 - Stripe, Mollie and Adyen settlement exports
 - a camt.053 bank statement
-- the ledger (Exact Online TransactionLines, or CSV)
+- the ledger (Exact Online TransactionLines JSON, Exact Online Transactions CSV export, or generic CSV)
 
 Output: a proof, to the cent, of each PSP clearing account. Every difference is classified into one of 12 break classes, with an explanation and a proposed journal entry.
+
+## Source of truth
+**`ROADMAP.md`** in the repo root is the technical source of truth: what to build next, in which order, and the gates (⛔) where the owner confirms the business side. Tick items there as they close and update "Current step" below. Business, legal and sales work lives in the owner's Claude project "Future Product" (Payrecon Build Checklist); the two only meet at the gates.
 
 ## Rules
 - Numbers come from deterministic code. An LLM may write prose, but never an amount that gets booked.
@@ -15,23 +18,30 @@ Output: a proof, to the cent, of each PSP clearing account. Every difference is 
 - `python -m pytest -q` and `python -m payrecon eval --seeds 20` must stay green. The eval must find 100% of planted breaks with 0 false positives.
 - Never commit real customer data. Anonymised fixtures only.
 - Excluded market: betting/iGaming operators (owner's employment contract).
-- Stay on the build checklist order; don't add side features that aren't on it.
+- Stay on the roadmap order; don't add side features that aren't on it.
 
 ## Where things are
 - `payrecon/engine.py`: L2 payout integrity, L1 payout to bank, L3 lines to ledger, clearing proof
-- `payrecon/parsers.py`: Stripe itemized.7 CSV, Mollie settlements JSON, Adyen settlement details CSV, camt.053, Exact TransactionLines JSON, ledger CSV
-- `payrecon/synth.py`: synthetic month generator in official formats with planted breaks and ground truth
+- `payrecon/parsers.py`: Stripe itemized.7 CSV, Mollie settlements JSON, Adyen settlement details CSV, camt.053, Exact TransactionLines JSON, Exact Transactions CSV export (`parse_exact_csv`), ledger CSV
+- `payrecon/load.py`: picks the ledger parser by extension/header
+- `payrecon/report.py`: HTML report, `journal_entries.csv` in Exact's Import Service layout, breaks JSON
+- `payrecon/synth.py`: synthetic month generator in official formats (including the Exact CSV layout) with planted breaks and ground truth
 - `payrecon/evaluate.py`: scoring against ground truth
-- Planning docs (checklist, product design, deep dive) live in the owner's Claude project "Future Product". The **Payrecon Build Checklist** there is the source of truth for what to build next.
+- `config/exact_sample_tenant.json`: tenant config for Exact's sample administration chart of accounts
+- `scripts/stripe_seed.py`: seeds a Stripe test account for the real Stripe report (roadmap 1.4); offline tests in `tests/test_stripe_seed.py`
+- `tests/fixtures/`: Adyen docs rows and full published sample, Mollie docs settlement, ABN AMRO camt.053 sample, Exact Online trial exports (transactions, GL accounts)
 
 ## Current step (update when it changes)
-Phase 1, format validation:
-- 1.3: real public samples. ABN AMRO camt.053 zip, Adyen full sample report, Exact Online trial export.
-- 1.4: Stripe test-mode itemized payout reconciliation report.
-- 1.5: fix the parsers against those files and add them as fixtures.
+Phase 1, format validation. 1.5 is done for Adyen, camt.053 and Exact Online. Open:
+- 1.4: Stripe test mode. `scripts/stripe_seed.py` is written; the owner runs it (once a day, three days) and downloads the itemized payout reconciliation report. Then run `parse_stripe` against that file, check it against the `stripe_seed_*.json` ground truth, and add both as fixtures (this closes 1.5 for Stripe). Watch for: `payment_metadata[order_id]` only present if the column was selected, `automatic_payout_id` empty for manual payouts, GBP rows with `customer_facing_currency=gbp` and `currency=eur`.
+- Mollie has no real file yet; a settlement export from a Mollie test account would close it.
+
+Verified against real files:
+- ABN AMRO camt.053 (2013 sample): Sts, batched TxDtls, entries without NtryDtls, duplicate AcctSvcrRef, Strd references, AddtlNtryInf tags
+- Exact Online Transactions CSV: UTF-16 tab layout, Dutch amounts, dd-mm-yyyy, AmountDC debit positive, multi-line bank entries
+- Adyen: Balancetransfer, Settled (EUR, USD with FX), Fee rows; a whole batch nets to 0.00
 
 Unverified so far:
 - Stripe CSV column order and timestamp format
-- Adyen Refunded and MerchantPayout rows
-- a verbatim Dutch camt.053 file
-- Exact Type codes and AmountDC sign
+- Adyen Refunded and MerchantPayout rows (docs example only)
+- Exact Type codes on the CSV export (the default column set has no TransactionType column); import of `journal_entries.csv` into a trial company (roadmap 3.4)

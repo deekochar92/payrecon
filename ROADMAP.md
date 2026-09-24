@@ -1,0 +1,53 @@
+# payrecon technical roadmap
+
+This is the source of truth for **technical** work. Claude Code owns it: tick items here, keep it in order, and update CLAUDE.md's "Current step" when an item closes.
+Business, legal and sales work lives in the owner's Claude project "Future Product" (Payrecon Build Checklist). The two lists only meet at the **gates** marked ⛔; don't start the next phase until the owner confirms the business side of the gate.
+
+## Phase 1: Format validation with real sample files
+Gate ⛔: every parser has read at least one real file without code changes, or the fix is committed with that file as a test fixture.
+
+- [x] 1.1 Code in GitHub (5 commits pushed)
+- [x] 1.2 GitHub Actions green: tests plus the 20-month synthetic eval on every push
+- [x] 1.3 Real public samples received from the owner: ABN AMRO camt.053 zip, Adyen full sample report, Exact Online Transactions CSV export plus its Diagram, GL accounts export, Memorial entries import Diagram
+- [ ] 1.4 Stripe test mode:
+  - [x] write `scripts/stripe_seed.py`, which creates test payments (EUR and GBP), refunds and a dispute through the Stripe API with the owner's test key (stdlib only; refuses live keys; idempotent per day; sets the test payout schedule to daily; run once a day for three days)
+  - [ ] the owner runs it and downloads the itemized payout reconciliation report (runnable from the browser via the "stripe seed" GitHub Actions workflow with repository secret `STRIPE_TEST_MODE`; `--report` prints the Dashboard steps and the columns to include); save it as `tests/fixtures/stripe_test_mode_itemized.csv` with the `stripe_seed_*.json` ground-truth files
+- [ ] 1.5 Validate the parsers:
+  - [x] run each real file through its parser and fix what breaks (Adyen: no change needed; camt.053: Sts filter, unique line ids, AddtlNtryInf/Strd fallbacks; Exact: new CSV parser, offset chosen by mirrored amount in multi-line entries). Stripe and Mollie wait for 1.4 and a Mollie test-account export.
+  - [x] add `parse_exact_csv`, a sample tenant config (`config/exact_sample_tenant.json`) and the Memorial-entry import layout for `journal_entries.csv`
+  - [x] add fixtures and tests (`tests/fixtures/abnamro_camt053_sample.xml`, `adyen_official_sample.csv` full batch, `exact_transactions_export.csv`, `exact_glaccounts_export.csv`)
+  - Done when: pytest is green and the eval still shows 100% found with 0 false positives (holds; the Stripe fixture from 1.4 closes the item)
+
+## Phase 3: M1 demo slice
+(Phase 2, contacts, is business-only and runs in parallel.)
+Gate ⛔: someone other than the owner gets a correct report from their own files in 30 minutes, without help.
+
+- [ ] 3.1 Private-by-design local run, plus an anonymiser (strip names and emails, hash order IDs). The anonymised output must still reconcile to the cent.
+- [ ] 3.2 Upload page with format auto-detection for all sample and synthetic files
+- [ ] 3.3 Review screen: breaks grouped by class; confirm, change or dismiss; comments
+- [ ] 3.4 Excel export of breaks, and a journal-entry file that imports into an Exact trial company
+- [ ] 3.5 Hosted demo on synthetic data, EU hosting (the owner owns the account)
+- [ ] 3.6 Ledger-convention options: per-order vs daily totals, net-of-fee booking, VAT on fees. Add a test for each convention the owner reports from customer calls.
+
+## Phase 4 (technical part)
+- [ ] 4.5 Security one-pager: hosting, encryption, access, deletion, sub-processors (draft for the owner)
+
+## Phase 5: Real data (technical part)
+Gate ⛔: 3 paid pilots (a business decision; the owner confirms).
+
+- [ ] 5.1 First real month, run locally or anonymised. Target ≥95% of breaks correctly classified and ≤5% of the difference unexplained.
+- [ ] 5.2 Second and third real months, from different PSP/ERP combinations
+
+## Phase 6: Close the loop for pilots (M2–M3)
+Gate ⛔: a pilot closes a month with the product at least one day faster than before.
+
+- [ ] 6.1 Hosted multi-tenant version: accounts, tenant isolation, encrypted storage, audit log
+- [ ] 6.2 API connectors: Stripe Reporting API, Mollie Settlements API, Adyen report download
+- [ ] 6.3 Exact Online connection: read, then approved write-back (the owner registers the app in Exact's App Center)
+- [ ] 6.4 Rule learning from confirmed decisions, replayed on past months before going live
+- [ ] 6.5 LLM layer for unexplained items and the month-end summary, through an EU endpoint. The LLM never produces booked numbers.
+- [ ] 6.6 Daily runs and alerts: missing payout, fee spike, reserve change
+
+## Phase 7: Scale (technical part)
+- [ ] 7.2 Pricing page and self-serve sign-up with a trial on the customer's own files
+- [ ] 7.5 More connectors, in the order customers ask: Twinfield, Business Central, NetSuite, AFAS, PayPal, Checkout.com

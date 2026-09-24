@@ -8,6 +8,7 @@ from collections import Counter
 from decimal import Decimal
 from pathlib import Path
 
+from .config import Config
 from .explain import PSP_NAMES, eur
 from .models import BREAK_LABELS, BreakClass, Result
 
@@ -18,12 +19,12 @@ ORDER = [BreakClass.UNEXPLAINED, BreakClass.MISSING_PAYOUT, BreakClass.UNKNOWN_B
          BreakClass.IN_TRANSIT]
 
 
-def write_all(res: Result, out: str | Path) -> dict:
+def write_all(res: Result, out: str | Path, cfg: Config | None = None) -> dict:
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     paths = {"html": out / "report.html", "entries": out / "journal_entries.csv", "json": out / "breaks.json"}
     paths["html"].write_text(render_html(res))
-    write_entries(res, paths["entries"])
+    write_entries(res, paths["entries"], cfg)
     paths["json"].write_text(json.dumps(to_json(res), indent=2, default=str))
     return {k: str(v) for k, v in paths.items()}
 
@@ -42,18 +43,32 @@ def to_json(res: Result) -> dict:
     }
 
 
-def write_entries(res: Result, path: Path) -> None:
-    with open(path, "w", newline="") as f:
+ENTRY_COLUMNS = ["EntryNumber", "Journal", "Year", "Period", "EntryDate", "GLAccount", "Description",
+                 "Amount FC", "Remarks"]
+
+
+def write_entries(res: Result, path: Path, cfg: Config | None = None) -> None:
+    """Exact Online Import/Export (CSV) > Financial > Journal entries (Import Service) layout.
+
+    Header fields EntryNumber (Integer 9), Journal (diary code), Year, Period; subrule fields EntryDate,
+    GLAccount (obliged), Description (String 60), Amount FC (Double 16,2; debit positive, credit negative,
+    the sign convention of Exact's own AmountDC), Remarks (free text). Semicolon-separated, dd-mm-yyyy,
+    decimal separator per the administration's settings (cfg.csv_decimal_separator)."""
+    cfg = cfg or Config()
+    with open(path, "w", newline="", encoding="utf-8-sig") as f:
         w = csv.writer(f, delimiter=";")
-        w.writerow(["Journal", "Date", "EntryNumber", "GLAccount", "Description", "Debit", "Credit", "YourRef"])
+        w.writerow(ENTRY_COLUMNS)
         n = 0
         for b in res.breaks:
             if not b.entry:
                 continue
             n += 1
+            d = b.entry.date or res.period_end
             for l in b.entry.lines:
-                w.writerow(["90", b.entry.date or res.period_end, f"RC{n:04d}", l.account, l.description,
-                            l.debit or "", l.credit or "", b.entry.reference])
+                amount = l.debit - l.credit
+                w.writerow([n, cfg.memorial_journal, d.year, d.month, f"{d:%d-%m-%Y}", l.account,
+                            l.description[:60], f"{amount:.2f}".replace(".", cfg.csv_decimal_separator),
+                            b.entry.reference])
 
 
 def render_html(res: Result) -> str:

@@ -22,14 +22,16 @@ python -m payrecon run --period 2026-08 --as-of 2026-09-07 \
   [--config tenant.json] --out out/
 ```
 
-Outputs: `report.html` (clearing proof and break list), `journal_entries.csv` (semicolon-separated, Exact-style import layout), `breaks.json`.
+Outputs: `report.html` (clearing proof and break list), `journal_entries.csv` (Exact Online Import Service layout, see below), `breaks.json`.
+
+The technical roadmap lives in [`ROADMAP.md`](ROADMAP.md).
 
 ## Layout
 
 | File | What it does |
 | --- | --- |
 | `models.py` | Canonical records (SettlementLine, Payout, BankLine, LedgerPosting, Break, Proof) and sign conventions |
-| `parsers.py` | Stripe itemized payout reconciliation CSV, Mollie settlements JSON, Adyen settlement details CSV, camt.053, ledger CSV |
+| `parsers.py` | Stripe itemized payout reconciliation CSV, Mollie settlements JSON, Adyen settlement details CSV, camt.053, ledger CSV, Exact Online JSON and CSV exports |
 | `engine.py` | L2 payout integrity, L1 payout ↔ bank (reference, amount+date, many-to-one), L3 lines ↔ ledger (order ref, daily totals), clearing proof |
 | `explain.py` | Templated explanations: exact by construction, no LLM |
 | `entries.py` | Proposed correcting entries per break class |
@@ -38,13 +40,38 @@ Outputs: `report.html` (clearing proof and break list), `journal_entries.csv` (s
 | `evaluate.py` | Scores the engine against ground truth |
 | `report.py` | HTML, JE CSV and JSON outputs |
 
-## Ledger CSV expected columns
+## Stripe test data (roadmap 1.4)
 
-`entry_id, date, account, offset_account, description, reference, debit, credit, currency`. Rows on the clearing accounts (1105/1106/1107 by default). Categories come from `offset_account` (1300 sale/refund by sign, 4410 fee, 4420 chargeback, 1100 payout), with keyword fallback on the description. Opening balance = all postings before the period start.
+```bash
+export STRIPE_SECRET_KEY=sk_test_...     # test key only; live keys are refused
+python scripts/stripe_seed.py --dry-run  # show what would be created
+python scripts/stripe_seed.py            # once a day for three days: ~10 payments (some GBP), refunds, one dispute
+python scripts/stripe_seed.py --report   # then: Reporting API if allowed in test mode, else Dashboard steps
+```
+
+No terminal needed: add the test key as repository secret `STRIPE_TEST_MODE` and use Actions > "stripe seed" > Run workflow (mode `dry-run`, then `seed` once a day for three days, then `report`); seed runs commit their json to the branch.
+
+Each run writes `stripe_seed_out/stripe_seed_<date>.json` with the order ids and Stripe ids; keep it next to the downloaded itemized payout reconciliation CSV, they become the fixture and its ground truth.
+
+## Ledger inputs
+
+Three layouts are accepted for `--ledger` (detected automatically):
+
+- **Exact Online REST** `financialtransaction/TransactionLines` JSON (`.json`).
+- **Exact Online CSV export** (Import/Export > Transactions): UTF-16, tab-separated, Dutch amounts, as the trial administration produces it. Needs at least the GL account code, `AmountDC`, `EntryDate` and `EntryNumber` columns; `OffsetGLCode`, `TransactionType`, `YourRef` and `LineNumber` are used when included. Without `YourRef`, set `reference_pattern` in the tenant config to pull the order reference out of the description.
+- **Generic CSV** with columns `entry_id, date, account, offset_account, description, reference, debit, credit, currency`.
+
+For the Exact layouts, lines sharing an entry form one booking; a clearing-account line takes its category from the offset lines of the same entry (via `offset_categories`, preferring the line that mirrors its amount). Opening balance = Exact type 10, a "Beginbalans"/"Beginsaldo" description, or simply all postings before the period start.
+
+`config/exact_sample_tenant.json` maps the engine onto the chart of accounts of Exact's sample administration (bank 1021, receivables 1300, fees 4406, differences 9999); the three clearing accounts and the reserve account are the ones a tenant creates.
+
+## Journal entries file
+
+`journal_entries.csv` follows Exact Online's Import/Export (CSV) > Journal entries (Import Service) layout: `EntryNumber;Journal;Year;Period;EntryDate;GLAccount;Description;Amount FC;Remarks`, semicolon-separated, `dd-mm-yyyy`, `Amount FC` signed (debit positive) with the decimal separator from the tenant config. Importing it into a trial company is roadmap step 3.4.
 
 ## Known limits (M0)
 
-- Parser column names follow public documentation and **must be checked against a real export** before a pilot.
+- Stripe and Mollie parsers follow public documentation only; Adyen, camt.053 and Exact Online have been run against real sample files (see `tests/fixtures/`). Adyen `Refunded` and `MerchantPayout` rows are still verified against the docs example only.
 - Synthetic results are 100% because the generator and the engine share the same accounting conventions. That is a regression test, not evidence of real-world accuracy.
 - One ledger currency (EUR). Settlement in other currencies, partial captures, split payments, VAT on PSP fees and weekend payout batching are not handled yet.
 - A posted reserve reclassification (Dr 1150 / Cr clearing) is not yet recognised in the next period's proof.

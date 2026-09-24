@@ -413,6 +413,7 @@ def generate(seed: int, out: str | Path, period_start: date = date(2026, 8, 1),
     _write_camt(out / "bank_camt053.xml", bank, period_start, as_of, seed)
     _write_ledger(out / "ledger_export.csv", ledger)
     _write_exact(out / "exact_transactionlines.json", ledger, rng)
+    _write_exact_csv(out / "exact_transactions.csv", ledger)
     truth = {"seed": seed, "period_start": str(period_start), "period_end": str(period_end),
              "as_of": str(as_of), "breaks": gt,
              "many_to_one": [p.id for p in pair] if pair else []}
@@ -614,14 +615,10 @@ GL_NAMES = {"1100": "Bank", "1105": "Tussenrekening Stripe", "1106": "Tussenreke
             "4410": "Transactiekosten PSP", "4420": "Chargebacks", "0999": "Beginbalans"}
 
 
-def _write_exact(path, ledger, rng):
-    """Exact Online REST financialtransaction/TransactionLines, OData v2 JSON. Each ledger row becomes one
-    entry with the clearing line and its offset line(s). Dates as /Date(ms)/; AmountDC debit positive."""
-    import uuid
-    rows = []
+def _exact_entries(ledger):
+    """Each ledger row as one Exact entry: (entry number, journal type, journal code, journal name,
+    [(gl code, amount), ...]) with the clearing line first and its offset line(s) after it."""
     for n, r in enumerate(sorted(ledger, key=lambda r: (r["date"], r["entry_id"])), start=1):
-        eid = str(uuid.UUID(int=rng.getrandbits(128)))
-        ms = calendar.timegm(r["date"].timetuple()) * 1000   # UTC midnight, as Exact returns date-only fields
         off = r["offset"] or "0999"
         typ, jc, jd = (10, "90", "Memoriaal") if not r["offset"] else \
             ((40, "20", "Bank") if off == "1100" else (90, "90", "Memoriaal"))
@@ -630,10 +627,20 @@ def _write_exact(path, ledger, rng):
         if off == "4410" and r["account"] == CLEARING["mollie"]:
             net = _q(-amt / Decimal("1.21"))
             offsets = [("4410", net), ("1520", -amt - net)]
-        lines = [(r["account"], amt)] + offsets
+        yield r, 26000000 + n, typ, jc, jd, [(r["account"], amt)] + offsets
+
+
+def _write_exact(path, ledger, rng):
+    """Exact Online REST financialtransaction/TransactionLines, OData v2 JSON. Each ledger row becomes one
+    entry with the clearing line and its offset line(s). Dates as /Date(ms)/; AmountDC debit positive."""
+    import uuid
+    rows = []
+    for r, entry_no, typ, jc, jd, lines in _exact_entries(ledger):
+        eid = str(uuid.UUID(int=rng.getrandbits(128)))
+        ms = calendar.timegm(r["date"].timetuple()) * 1000   # UTC midnight, as Exact returns date-only fields
         for ln, (code, a) in enumerate(lines, start=1):
             rows.append({"ID": str(uuid.UUID(int=rng.getrandbits(128))), "EntryID": eid,
-                         "EntryNumber": 26000000 + n, "LineNumber": ln, "Date": f"/Date({ms})/",
+                         "EntryNumber": entry_no, "LineNumber": ln, "Date": f"/Date({ms})/",
                          "FinancialYear": r["date"].year, "FinancialPeriod": r["date"].month,
                          "JournalCode": jc, "JournalDescription": jd, "Type": typ,
                          "GLAccountCode": code, "GLAccountDescription": GL_NAMES.get(code, code),
@@ -641,3 +648,27 @@ def _write_exact(path, ledger, rng):
                          "Description": r["desc"], "YourRef": r["ref"] or None, "Status": 50,
                          "Division": 1234567})
     Path(path).write_text(json.dumps({"d": {"results": rows}}, indent=1))
+
+
+def _nl_amount(a: Decimal) -> str:
+    """Exact NL export format: thousands '.', decimals ',', negatives with a leading space."""
+    s = f"{abs(a):,.2f}".replace(",", "_").replace(".", ",").replace("_", ".")
+    return f" -{s}" if a < 0 else s
+
+
+def _write_exact_csv(path, ledger):
+    """Exact Online Import/Export > Transactions CSV export, byte-for-byte in the layout of the trial
+    export in tests/fixtures: UTF-16 LE with BOM, tab-separated, all fields quoted, the default column
+    set (no YourRef, no offset account), dd-mm-yyyy dates, NL amounts, a non-breaking space in the
+    period column."""
+    cols = ["ReportingYearPeriod", "EntryDate", "EntryNumber", "GLAccountCodeDescriptionCode",
+            "GLAccountCodeDescriptionDescription", "Description", "AccountCodeNameCode",
+            "AccountCodeNameDescription", "AmountDC"]
+    with open(path, "w", newline="", encoding="utf-16") as f:
+        w = csv.writer(f, delimiter="\t", quoting=csv.QUOTE_ALL, lineterminator="\r\n")
+        w.writerow(cols)
+        for r, entry_no, _typ, _jc, _jd, lines in _exact_entries(ledger):
+            d = r["date"]
+            for code, a in lines:
+                w.writerow([f"{d.year}\xa0-\xa0{d.month}", f"{d:%d-%m-%Y}", entry_no, code,
+                            GL_NAMES.get(code, code), r["desc"], "", "", _nl_amount(a)])
