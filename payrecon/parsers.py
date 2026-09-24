@@ -16,7 +16,7 @@ import json
 import re
 import xml.etree.ElementTree as ET
 from collections import defaultdict
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -92,13 +92,24 @@ def parse_stripe(path: str | Path) -> tuple[list[SettlementLine], list[Payout]]:
 
 
 # ---------------------------------------------------------------- Mollie
+def _meta_order(meta) -> str:
+    if isinstance(meta, str):
+        try:
+            meta = json.loads(meta)
+        except ValueError:
+            return ""
+    if isinstance(meta, dict) and meta.get("order_id") is not None:
+        return str(meta["order_id"])
+    return ""
+
+
 def parse_mollie(path: str | Path) -> tuple[list[SettlementLine], list[Payout]]:
     data = json.loads(Path(path).read_text())
     settlements = data["settlements"] if isinstance(data, dict) else data
     order_by_payment: dict[str, str] = {}
     for s in settlements:
         for p in s.get("_embedded", {}).get("payments", []):
-            order_by_payment[p["id"]] = (p.get("metadata") or {}).get("order_id", "")
+            order_by_payment[p["id"]] = _meta_order(p.get("metadata"))
     lines: list[SettlementLine] = []
     payouts: list[Payout] = []
     for s in settlements:
@@ -106,14 +117,15 @@ def parse_mollie(path: str | Path) -> tuple[list[SettlementLine], list[Payout]]:
         cur = s["amount"]["currency"]
         emb = s.get("_embedded", {})
         for p in emb.get("payments", []):
-            amt = _m(p["settlementAmount"]["value"])
+            # payment.settlementAmount is deprecated (removed 2027-01-01); use amount for EUR settlements
+            amt = _m((p.get("settlementAmount") or p["amount"])["value"])
             lines.append(SettlementLine(
                 psp="mollie", line_id=p["id"], type=LineType.CHARGE, gross=amt, fee=Decimal("0.00"),
                 net=amt, currency=cur, event_date=_d(p["paidAt"]), payout_id=sid,
                 psp_reference=p["id"], merchant_reference=order_by_payment.get(p["id"], "")))
         for rf in emb.get("refunds", []):
             amt = _m(rf["settlementAmount"]["value"])
-            ref = (rf.get("metadata") or {}).get("order_id") or order_by_payment.get(rf.get("paymentId", ""), "")
+            ref = _meta_order(rf.get("metadata")) or order_by_payment.get(rf.get("paymentId", ""), "")
             lines.append(SettlementLine(
                 psp="mollie", line_id=rf["id"], type=LineType.REFUND, gross=amt, fee=Decimal("0.00"),
                 net=amt, currency=cur, event_date=_d(rf["createdAt"]), payout_id=sid,
@@ -125,11 +137,12 @@ def parse_mollie(path: str | Path) -> tuple[list[SettlementLine], list[Payout]]:
                 net=amt, currency=cur, event_date=_d(cb["createdAt"]), payout_id=sid,
                 psp_reference=cb.get("paymentId", ""),
                 merchant_reference=order_by_payment.get(cb.get("paymentId", ""), "")))
-        costs = Decimal("0.00")
+        raw = Decimal("0")
         for year in (s.get("periods") or {}).values():
             for month in year.values():
                 for c in month.get("costs", []):
-                    costs += _m(c["amountGross"]["value"])
+                    raw += Decimal(str(c["amountGross"]["value"]))   # 4 decimals; round once
+        costs = money(raw)
         if costs:
             lines.append(SettlementLine(
                 psp="mollie", line_id=f"{sid}-costs", type=LineType.FEE, gross=Decimal("0.00"),
@@ -146,21 +159,32 @@ def parse_adyen(path: str | Path) -> tuple[list[SettlementLine], list[Payout]]:
     lines: list[SettlementLine] = []
     payouts: list[Payout] = []
     cb_refs: set[str] = set()
-    rows = list(csv.DictReader(open(path, newline="")))
+    rows = list(csv.DictReader(open(path, newline="", encoding="utf-8-sig")))
     for r in rows:
-        if r["Type"] == "Chargeback":
+        if r["Type"].strip() in ("Chargeback", "SecondChargeback"):
             cb_refs.add(r["Merchant Reference"])
+    fee_cols = ("Commission (NC)", "Markup (NC)", "Scheme Fees (NC)", "Interchange (NC)", "Payment Fees (NC)",
+                "DCC Markup (NC)")
     for i, r in enumerate(rows):
-        t = r["Type"]
+        t = r["Type"].strip()
         batch = r["Batch Number"].strip()
         pid = f"adyen-batch-{batch}"
-        cur = (r["Net Currency"] or r["Gross Currency"]).strip()
-        gross = _m(r["Gross Credit (GC)"]) - _m(r["Gross Debit (GC)"])
-        net = _m(r["Net Credit (NC)"]) - _m(r["Net Debit (NC)"])
+        cur = (r.get("Net Currency") or r.get("Gross Currency") or "EUR").strip()
+        gc = (r.get("Gross Currency") or "").strip()
+        gross_gc = _m(r.get("Gross Credit (GC)")) - _m(r.get("Gross Debit (GC)"))
+        net = _m(r.get("Net Credit (NC)")) - _m(r.get("Net Debit (NC)"))
+        fees = sum((_m(r.get(c)) for c in fee_cols), Decimal("0.00"))
         d = _d(r["Creation Date"])
         if t == "MerchantPayout":
+            m = re.search(r"TX\w+?XT", r.get("Modification Reference", ""))
             payouts.append(Payout(psp="adyen", payout_id=pid, amount=-net, currency=cur, paid_date=d,
-                                  bank_reference=r["Modification Reference"].strip()))
+                                  bank_reference=m.group(0) if m else r.get("Modification Reference", "").strip()))
+            continue
+        if t == "Balancetransfer":
+            lines.append(SettlementLine(
+                psp="adyen", line_id=f"adyen-bt-{batch}-{i}", type=LineType.BALANCE_TRANSFER, gross=net,
+                fee=Decimal("0.00"), net=net, currency=cur, event_date=d, payout_id=pid,
+                psp_reference=r.get("Modification Merchant Reference", "")))
             continue
         if t == "Settled":
             lt = LineType.CHARGE
@@ -176,16 +200,21 @@ def parse_adyen(path: str | Path) -> tuple[list[SettlementLine], list[Payout]]:
             lt = LineType.RESERVE
         else:
             lt = LineType.ADJUSTMENT
+        orig_amt = orig_cur = None
         if lt in (LineType.FEE, LineType.CHARGEBACK_FEE):
             gross, fee = Decimal("0.00"), -net
-        elif lt in (LineType.RESERVE, LineType.ADJUSTMENT) and gross == 0:
-            gross, fee = net, Decimal("0.00")      # corrections carry only a net amount
+        elif lt in (LineType.CHARGE, LineType.REFUND, LineType.CHARGEBACK):
+            # net includes the fee columns: gross in net currency = net + fees (debits: fees make net more negative)
+            gross, fee = net + fees, fees
+            if gc and gc != cur:
+                orig_amt, orig_cur = abs(gross_gc), gc
         else:
-            fee = gross - net
+            gross, fee = net, Decimal("0.00")      # corrections, reserves: only a net amount
         lines.append(SettlementLine(
             psp="adyen", line_id=f"adyen-{r['Psp Reference'] or i}-{t}", type=lt, gross=gross,
             fee=fee, net=net, currency=cur, event_date=d, payout_id=pid,
-            psp_reference=r["Psp Reference"], merchant_reference=r["Merchant Reference"]))
+            psp_reference=r["Psp Reference"], merchant_reference=r["Merchant Reference"],
+            original_amount=orig_amt, original_currency=orig_cur))
     return lines, payouts
 
 
@@ -259,4 +288,56 @@ def parse_ledger(path: str | Path, cfg: Config) -> list[LedgerPosting]:
                 currency=(r.get("currency") or cfg.ledger_currency).strip(),
                 reference=(r.get("reference") or "").strip(), description=desc,
                 category=_category(r.get("offset_account", ""), amt, desc, cfg)))
+    return out
+
+
+# ---------------------------------------------------------------- Exact Online TransactionLines
+_ODATA_DATE = re.compile(r"/Date\((-?\d+)")
+
+
+def _exact_date(v) -> date:
+    m = _ODATA_DATE.search(str(v))
+    if m:
+        return (datetime(1970, 1, 1) + timedelta(milliseconds=int(m.group(1)))).date()
+    return _d(str(v)[:10])
+
+
+def parse_exact_transactionlines(path: str | Path, cfg: Config) -> list[LedgerPosting]:
+    """Exact Online REST financialtransaction/TransactionLines (OData v2 JSON: {"d": {"results": [...]}}).
+
+    Lines sharing an EntryID form one booking. For each line on a PSP clearing account the category
+    is taken from the other lines of the same entry (their GLAccountCode via cfg.offset_categories).
+    Type 10 = opening balance. AmountDC is signed: debit positive.
+    """
+    data = json.loads(Path(path).read_text())
+    rows = data["d"]["results"] if isinstance(data, dict) and "d" in data else data
+    by_entry: dict[str, list[dict]] = defaultdict(list)
+    for r in rows:
+        by_entry[r["EntryID"]].append(r)
+    clearing = set(cfg.clearing_accounts.values())
+    out: list[LedgerPosting] = []
+    for entry, rs in by_entry.items():
+        for r in rs:
+            code = str(r["GLAccountCode"]).strip()
+            if code not in clearing:
+                continue
+            amt = money(r["AmountDC"])
+            desc = r.get("Description") or ""
+            if int(r.get("Type") or 0) == 10:
+                cat = Category.OPENING
+            else:
+                cat = None
+                for o in rs:
+                    oc = str(o["GLAccountCode"]).strip()
+                    if o is r or oc == code:
+                        continue
+                    if oc in cfg.offset_categories:
+                        cat = _category(oc, amt, desc, cfg)
+                        break
+                if cat is None:
+                    cat = _category("", amt, desc, cfg)
+            out.append(LedgerPosting(
+                posting_id=f"{r.get('EntryNumber')}-{r.get('LineNumber')}", account=code,
+                date=_exact_date(r["Date"]), amount=amt, currency=r.get("Currency") or cfg.ledger_currency,
+                reference=str(r.get("YourRef") or "").strip(), description=desc, category=cat))
     return out

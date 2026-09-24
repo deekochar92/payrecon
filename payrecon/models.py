@@ -31,6 +31,7 @@ class LineType(str, Enum):
     FEE = "fee"
     ADJUSTMENT = "adjustment"
     RESERVE = "reserve"
+    BALANCE_TRANSFER = "balance_transfer"   # Adyen carry-over between batches; not a P&L movement
 
 
 class Category(str, Enum):

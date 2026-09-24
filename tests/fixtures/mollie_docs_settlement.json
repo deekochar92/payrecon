@@ -1,0 +1,14 @@
+{"settlements":[{"resource":"settlement","id":"stl_jDk30akdN","reference":"1234567.2404.03","createdAt":"2024-04-06T09:41:44+00:00","status":"paidout",
+ "amount":{"currency":"EUR","value":"39.75"},"balanceId":"bal_3kUf4yU2nT","invoiceId":"inv_FrvewDA3Pr",
+ "periods":{"2024":{"04":{
+   "revenue":[
+    {"description":"iDEAL","method":"ideal","count":6,"amountNet":{"currency":"EUR","value":"86.1000"},"amountVat":null,"amountGross":{"currency":"EUR","value":"86.1000"}},
+    {"description":"Refunds iDEAL","method":"refund","count":2,"amountNet":{"currency":"EUR","value":"-43.2000"},"amountVat":null,"amountGross":{"currency":"EUR","value":"-43.2000"}}],
+   "costs":[
+    {"description":"iDEAL","method":"ideal","count":6,"rate":{"fixed":{"currency":"EUR","value":"0.3500"},"percentage":null},"amountNet":{"currency":"EUR","value":"2.1000"},"amountVat":{"currency":"EUR","value":"0.4410"},"amountGross":{"currency":"EUR","value":"2.5410"}},
+    {"description":"Refunds iDEAL","method":"refund","count":2,"rate":{"fixed":{"currency":"EUR","value":"0.2500"},"percentage":null},"amountNet":{"currency":"EUR","value":"0.5000"},"amountVat":{"currency":"EUR","value":"0.1050"},"amountGross":{"currency":"EUR","value":"0.6050"}}],
+   "invoiceId":"inv_FrvewDA3Pr"}}},
+ "settledAt":"2024-04-06T09:41:44+00:00",
+ "_embedded":{"payments":[{"resource":"payment","id":"tr_5B8cwPMGnU6qLbRvo7qEZo","mode":"live","amount":{"value":"10.00","currency":"EUR"},"description":"Order #12345","sequenceType":"oneoff","metadata":"{\"order_id\":12345}","profileId":"pfl_QkEhN94Ba","status":"paid","createdAt":"2024-03-20T09:13:37+00:00","paidAt":"2024-03-20T09:14:02+00:00"}],
+  "refunds":[{"resource":"refund","id":"re_4qqhO89gsT","mode":"live","description":"Order","amount":{"currency":"EUR","value":"5.95"},"settlementAmount":{"currency":"EUR","value":"-5.95"},"status":"refunded","metadata":{"bookkeeping_id":12345},"paymentId":"tr_5B8cwPMGnU6qLbRvo7qEZo","settlementId":"stl_jDk30akdN","createdAt":"2023-03-14T17:09:02+00:00"}],
+  "chargebacks":[{"resource":"chargeback","id":"chb_xFzwUN4ci8HAmSGUACS4J","amount":{"currency":"USD","value":"43.38"},"settlementAmount":{"currency":"EUR","value":"-35.07"},"reason":{"code":"AC01","description":"Account identifier incorrect (i.e. invalid IBAN)"},"paymentId":"tr_5B8cwPMGnU6qLbRvo7qEZo","settlementId":"stl_5B8cwPMGnU","createdAt":"2023-03-14T17:09:02+00:00","reversedAt":null,"mode":"live"}]}}]}

@@ -6,6 +6,7 @@ then specific mistakes are planted; ground_truth.json lists each planted break.
 """
 from __future__ import annotations
 
+import calendar
 import csv
 import json
 import random
@@ -40,6 +41,8 @@ class L:  # generator-side settlement line
     erp_rate: Decimal | None = None
     payout: str = ""
     fee_parts: tuple = ()
+    modref: str = ""
+    fx_rate: Decimal | None = None
 
     @property
     def net(self) -> Decimal:
@@ -55,6 +58,8 @@ class P:
     ref: str
     lines: list = field(default_factory=list)
     reserve: Decimal = Z
+    trace: str = ""
+    costs4: list = field(default_factory=list)   # Mollie cost rows (4-decimal amounts)
 
     @property
     def amount(self) -> Decimal:
@@ -103,10 +108,16 @@ def generate(seed: int, out: str | Path, period_start: date = date(2026, 8, 1),
                     tr = "tr_" + hexid(10)
                     l = L(psp, tr, "charge", o, amt, Z, d, ts, tr)
                 else:
-                    parts = (Decimal("0.11"), _q(amt * Decimal("0.002")), _q(amt * Decimal("0.002")),
-                             _q(amt * Decimal("0.008")))
-                    l = L(psp, hexid(16).upper(), "charge", o, amt, sum(parts, Z), d, ts, hexid(16).upper(),
-                          fee_parts=parts)
+                    orig = orig_cur = rate = None
+                    gross = amt
+                    if rng.random() < 0.10:
+                        rate = Decimal(str(round(rng.uniform(0.85, 0.93), 16)))
+                        orig, orig_cur = amt, "USD"
+                        gross = _q(amt * rate)
+                    parts = (Z, _q(gross * Decimal("0.002")), _q(gross * Decimal("0.002")),
+                             _q(gross * Decimal("0.008")))
+                    l = L(psp, hexid(16).upper(), "charge", o, gross, sum(parts, Z), d, ts, hexid(16).upper(),
+                          fee_parts=parts, orig=orig, orig_cur=orig_cur, fx_rate=rate)
                 lines.append(l)
                 charges_by_psp[psp].append(l)
             # refunds of earlier EUR charges
@@ -133,7 +144,8 @@ def generate(seed: int, out: str | Path, period_start: date = date(2026, 8, 1),
                 lines.append(L(psp, "txn_" + hexid(), "chargeback", c.order, -c.gross, Decimal("15.00"), day, ts, "dp_" + hexid()))
             elif psp == "adyen":
                 lines.append(L(psp, hexid(16).upper(), "chargeback", c.order, -c.gross, Z, day, ts, c.ref))
-                lines.append(L(psp, hexid(16).upper(), "chargeback_fee", c.order, Z, Decimal("15.00"), day, ts, c.ref))
+                lines.append(L(psp, hexid(16).upper(), "chargeback_fee", c.order, Z, Decimal("15.00"), day, ts, c.ref,
+                               modref="Chargeback fee"))
             else:
                 lines.append(L(psp, "chb_" + hexid(10), "chargeback", c.order, -c.gross, Z, day, ts, c.ref))
 
@@ -170,30 +182,49 @@ def generate(seed: int, out: str | Path, period_start: date = date(2026, 8, 1),
         ls = by_psp_day[("stripe", d)]
         if ls:
             pid = "po_" + hexid(24)
-            payouts.append(P("stripe", pid, d + timedelta(days=2), d + timedelta(days=3), pid, ls))
+            trace = ("NL" + "".join(rng.choice("0123456789") for _ in range(12))) if rng.random() < 0.5 else ""
+            payouts.append(P("stripe", pid, d + timedelta(days=2), d + timedelta(days=3), trace or pid, ls,
+                             trace=trace))
         # Adyen: daily batch paid D+1, arrives D+2; monthly invoice deduction on the last day
         ls = list(by_psp_day[("adyen", d)])
+        n_ch = sum(1 for l in ls if l.type == "charge")
+        if n_ch:
+            tf = L("adyen", "TF" + hexid(10).upper(), "fee", "", Z, Decimal("0.11") * n_ch, d,
+                   f"{d} 23:15:53", modref=f"Transaction Fees {d:%B %d %Y}")
+            ls.append(tf)
+            lines.append(tf)
         if (d + timedelta(days=1)).day == 1:
-            inv = L("adyen", "INV" + hexid(10).upper(), "fee", "", Z, Decimal("75.00"), d, f"{d} 23:00:00")
+            inv = L("adyen", "INV" + hexid(10).upper(), "fee", "", Z, Decimal("75.00"), d, f"{d} 23:00:00",
+                    modref=f"Invoice {d:%Y%m}{rng.randint(100000, 999999)}")
             ls.append(inv)
             lines.append(inv)
         if ls:
             batch[0] += 1
-            ref = f"TX{batch[0]:05d}{rng.randint(100, 999)}XT"
+            ref = f"TX{rng.randint(1000000, 9999999)}XT"
             payouts.append(P("adyen", f"adyen-batch-{batch[0]}", d + timedelta(days=1), d + timedelta(days=2), ref, ls))
         # Mollie: settle every 3 days, paid next day, arrives the day after
         mollie_bucket += by_psp_day[("mollie", d)]
         if (d - start).days % 3 == 2 and mollie_bucket:
             stl_n[0] += 1
             paid = d + timedelta(days=1)
-            costs = sum((Decimal("0.29") for l in mollie_bucket if l.type == "charge"), Z) + \
-                _q(sum((l.gross for l in mollie_bucket if l.type == "charge"), Z) * Decimal("0.005"))
+            n_pay = sum(1 for l in mollie_bucket if l.type == "charge")
+            n_ref = sum(1 for l in mollie_bucket if l.type == "refund")
+            cost_rows = []
+            for desc, method, cnt, fixed in (("iDEAL", "ideal", n_pay, Decimal("0.29")),
+                                             ("Refunds iDEAL", "refund", n_ref, Decimal("0.25"))):
+                if cnt:
+                    net4 = (fixed * cnt).quantize(Decimal("0.0001"))
+                    vat4 = (net4 * Decimal("0.21")).quantize(Decimal("0.0001"))
+                    cost_rows.append({"description": desc, "method": method, "count": cnt, "fixed": fixed,
+                                      "net": net4, "vat": vat4, "gross": net4 + vat4})
+            costs = _q(sum((c["gross"] for c in cost_rows), Decimal("0")))
             fee_line = L("mollie", "", "fee", "", Z, costs, paid, f"{paid} 06:00:00")
             sid = "stl_" + hexid(10)
             fee_line.id = f"{sid}-costs"
             lines.append(fee_line)
             ref = f"1234567.{paid:%y%m}.{stl_n[0]:02d}"
-            payouts.append(P("mollie", sid, paid, paid + timedelta(days=1), ref, mollie_bucket + [fee_line]))
+            payouts.append(P("mollie", sid, paid, paid + timedelta(days=1), ref, mollie_bucket + [fee_line],
+                             costs4=cost_rows))
             mollie_bucket = []
         d += timedelta(days=1)
     payouts = [p for p in payouts if p.paid <= as_of]
@@ -238,11 +269,11 @@ def generate(seed: int, out: str | Path, period_start: date = date(2026, 8, 1),
             continue
         amt = p.amount - (Decimal("2.50") if p is mism else Z)
         if p.psp == "stripe":
-            rmt = f"STRIPE {p.id}" if rng.random() < 0.5 else "STRIPE PAYMENTS"
+            rmt = f"STRIPE {p.trace}" if p.trace else "STRIPE PAYMENTS EUROPE"
         elif p.psp == "mollie":
             rmt = f"Mollie uitbetaling {p.ref}"
         else:
-            rmt = f"ADYEN PAYOUT {p.ref}"
+            rmt = f"{p.ref} batch {p.id.rsplit('-', 1)[1]}, DemoShopEUR"
         bank_line(p.arrival, amt, COUNTERPARTY[p.psp], rmt)
     if pair:
         bank_line(pair[1].arrival, pair[0].amount + pair[1].amount, COUNTERPARTY["mollie"], "MOLLIE UITBETALING")
@@ -371,7 +402,7 @@ def generate(seed: int, out: str | Path, period_start: date = date(2026, 8, 1),
     gt.append({"class": "sale_unbooked", "psp": "adyen", "key": victim.order, "amount": str(victim.gross)})
 
     fx = sum((_q(l.orig * l.erp_rate) - l.gross for l in lines
-              if in_p(l.event) and l.type == "charge" and l.orig_cur), Z)
+              if in_p(l.event) and l.type == "charge" and l.erp_rate), Z)
     if fx:
         gt.append({"class": "fx_variance", "psp": "stripe", "key": "stripe:GBP", "amount": str(abs(fx))})
 
@@ -379,8 +410,9 @@ def generate(seed: int, out: str | Path, period_start: date = date(2026, 8, 1),
     _write_stripe(out / "stripe_payout_reconciliation.csv", [p for p in payouts if p.psp == "stripe"])
     _write_mollie(out / "mollie_settlements.json", [p for p in payouts if p.psp == "mollie"])
     _write_adyen(out / "adyen_settlement_details.csv", [p for p in payouts if p.psp == "adyen"])
-    _write_camt(out / "bank_camt053.xml", bank, period_start, as_of)
+    _write_camt(out / "bank_camt053.xml", bank, period_start, as_of, seed)
     _write_ledger(out / "ledger_export.csv", ledger)
+    _write_exact(out / "exact_transactionlines.json", ledger, rng)
     truth = {"seed": seed, "period_start": str(period_start), "period_end": str(period_end),
              "as_of": str(as_of), "breaks": gt,
              "many_to_one": [p.id for p in pair] if pair else []}
@@ -390,10 +422,11 @@ def generate(seed: int, out: str | Path, period_start: date = date(2026, 8, 1),
 
 # ---------------------------------------------------------------- writers
 def _write_stripe(path, payouts):
-    cols = ["balance_transaction_id", "created", "available_on", "currency", "gross", "fee", "net",
-            "reporting_category", "source_id", "description", "customer_facing_amount",
-            "customer_facing_currency", "automatic_payout_id", "automatic_payout_effective_at",
-            "payment_metadata[order_id]"]
+    """payout_reconciliation.itemized.7: default columns + the optional ones we use (alphabetical, as in the docs)."""
+    cols = ["automatic_payout_effective_at", "automatic_payout_id", "available_on", "balance_transaction_id",
+            "charge_id", "created", "currency", "customer_facing_amount", "customer_facing_currency", "description",
+            "fee", "gross", "net", "payment_metadata[order_id]", "reporting_category", "source_id", "trace_id",
+            "trace_id_status"]
     cat = {"charge": "charge", "refund": "refund", "chargeback": "dispute"}
     with open(path, "w", newline="") as f:
         w = csv.writer(f)
@@ -401,92 +434,161 @@ def _write_stripe(path, payouts):
         for p in payouts:
             for l in p.lines:
                 cf_amt = l.orig if l.orig_cur else abs(l.gross)
-                w.writerow([l.id, l.ts, str(p.paid), "eur", l.gross, l.fee, l.net, cat[l.type], l.ref,
-                            f"Order {l.order}", cf_amt, (l.orig_cur or "EUR").lower(), p.id,
-                            f"{p.arrival} 00:00:00", l.order])
+                w.writerow([f"{p.arrival} 00:00:00", p.id, f"{p.paid} 00:00:00", l.id,
+                            l.ref if l.type == "charge" else "", l.ts, "eur", cf_amt,
+                            (l.orig_cur or "EUR").lower(), f"Order {l.order}", l.fee, l.gross, l.net, l.order,
+                            cat[l.type], l.ref, p.trace, "supported" if p.trace else "unsupported"])
 
 
 def _write_mollie(path, payouts):
+    """Settlement objects as returned by GET /v2/settlements/{id}, with the list endpoints'
+    payments / refunds / chargebacks embedded (the snapshot our connector stores)."""
     out = []
     for p in payouts:
-        pays, refs, cbs, costs = [], [], [], Z
+        pays, refs, cbs = [], [], []
         for l in p.lines:
             iso = l.ts.replace(" ", "T") + "+00:00"
             if l.type == "charge":
-                pays.append({"resource": "payment", "id": l.id, "amount": {"value": str(l.gross), "currency": "EUR"},
-                             "settlementAmount": {"value": str(l.gross), "currency": "EUR"}, "paidAt": iso,
-                             "status": "paid", "metadata": {"order_id": l.order}})
+                pays.append({"resource": "payment", "id": l.id, "mode": "live",
+                             "amount": {"value": str(l.gross), "currency": "EUR"},
+                             "description": f"Order #{l.order}", "method": "ideal", "status": "paid",
+                             "metadata": json.dumps({"order_id": l.order}), "createdAt": iso, "paidAt": iso,
+                             "settlementId": p.id})
             elif l.type == "refund":
-                refs.append({"resource": "refund", "id": l.id, "paymentId": l.ref,
+                refs.append({"resource": "refund", "id": l.id, "mode": "live", "description": "Order",
                              "amount": {"value": str(-l.gross), "currency": "EUR"},
                              "settlementAmount": {"value": str(l.gross), "currency": "EUR"},
-                             "createdAt": iso, "metadata": {"order_id": l.order}})
+                             "status": "refunded", "metadata": {"order_id": l.order}, "paymentId": l.ref,
+                             "settlementId": p.id, "createdAt": iso})
             elif l.type == "chargeback":
-                cbs.append({"resource": "chargeback", "id": l.id, "paymentId": l.ref,
+                cbs.append({"resource": "chargeback", "id": l.id,
                             "amount": {"value": str(-l.gross), "currency": "EUR"},
-                            "settlementAmount": {"value": str(l.gross), "currency": "EUR"}, "createdAt": iso})
-            elif l.type == "fee":
-                costs += l.fee
-        out.append({"resource": "settlement", "id": p.id, "reference": p.ref,
-                    "settledAt": f"{p.paid}T06:00:00+00:00", "status": "paidout",
-                    "amount": {"value": str(p.amount), "currency": "EUR"},
-                    "periods": {str(p.paid.year): {f"{p.paid.month:02d}": {
-                        "revenue": [], "costs": [{"description": "Transactiekosten",
-                                                  "amountGross": {"value": str(costs), "currency": "EUR"}}]}}},
+                            "settlementAmount": {"value": str(l.gross), "currency": "EUR"},
+                            "reason": {"code": "AC01", "description": "Account identifier incorrect"},
+                            "paymentId": l.ref, "settlementId": p.id, "createdAt": iso, "reversedAt": None,
+                            "mode": "live"})
+        pay_sum = sum((l.gross for l in p.lines if l.type == "charge"), Z)
+        ref_sum = sum((l.gross for l in p.lines if l.type == "refund"), Z)
+        revenue = [{"description": "iDEAL", "method": "ideal", "count": len(pays),
+                    "amountNet": {"currency": "EUR", "value": f"{pay_sum:.4f}"}, "amountVat": None,
+                    "amountGross": {"currency": "EUR", "value": f"{pay_sum:.4f}"}}]
+        if refs:
+            revenue.append({"description": "Refunds iDEAL", "method": "refund", "count": len(refs),
+                            "amountNet": {"currency": "EUR", "value": f"{ref_sum:.4f}"}, "amountVat": None,
+                            "amountGross": {"currency": "EUR", "value": f"{ref_sum:.4f}"}})
+        costs = [{"description": c["description"], "method": c["method"], "count": c["count"],
+                  "rate": {"fixed": {"currency": "EUR", "value": f"{c['fixed']:.4f}"}, "percentage": None},
+                  "amountNet": {"currency": "EUR", "value": f"{c['net']:.4f}"},
+                  "amountVat": {"currency": "EUR", "value": f"{c['vat']:.4f}"},
+                  "amountGross": {"currency": "EUR", "value": f"{c['gross']:.4f}"}} for c in p.costs4]
+        inv = "inv_" + p.id[4:]
+        ts = f"{p.paid}T06:00:00+00:00"
+        out.append({"resource": "settlement", "id": p.id, "reference": p.ref, "createdAt": ts, "status": "paidout",
+                    "amount": {"currency": "EUR", "value": str(p.amount)}, "balanceId": "bal_DemoShop01",
+                    "invoiceId": inv,
+                    "periods": {str(p.paid.year): {f"{p.paid.month:02d}": {"revenue": revenue, "costs": costs,
+                                                                           "invoiceId": inv}}},
+                    "settledAt": ts,
                     "_embedded": {"payments": pays, "refunds": refs, "chargebacks": cbs}})
     Path(path).write_text(json.dumps({"settlements": out}, indent=1))
 
 
+ADYEN_HEADER = ("Company Account,Merchant Account,Psp Reference,Merchant Reference,Payment Method,Creation Date,"
+                "TimeZone,Creation Date (AMS),Type,Modification Reference,Gross Currency,Gross Debit (GC),"
+                "Gross Credit (GC),Exchange Rate,Net Currency,Net Debit (NC),Net Credit (NC),Commission (NC),"
+                "Markup (NC),Scheme Fees (NC),Interchange (NC),DCC Markup (NC),Advanced (NC),Advancement Code,"
+                "Advancement Batch,Booking Type,Payment Method Variant,Batch Number,Reserved1,Reserved2,Reserved3,"
+                "Reserved4,Reserved5,Reserved6,Reserved7,Reserved8,Reserved9,Reserved10,Acquirer,"
+                "Modification Merchant Reference,Split Settlement,Booking Date,Booking Date TimeZone,"
+                "Booking Date (AMS),AdditionalType,Issuer Country,Shopper Country,Clearing Network,Terminal ID,"
+                "Tender Reference,Merchant Order Reference,Metadata,Pos Transaction Date,"
+                "Pos Transaction Date TimeZone,Store,Dispute Reference,Register Booking Type,ARN,Shopper Reference,"
+                "Payment Transaction Group,Settlement Flow,Split Payment Data,Authorisation Code,Card Number"
+                ).split(",")
+
+
 def _write_adyen(path, payouts):
-    cols = ["Company Account", "Merchant Account", "Psp Reference", "Merchant Reference", "Payment Method",
-            "Creation Date", "TimeZone", "Type", "Modification Reference", "Gross Currency", "Gross Debit (GC)",
-            "Gross Credit (GC)", "Exchange Rate", "Net Currency", "Net Debit (NC)", "Net Credit (NC)",
-            "Commission (NC)", "Markup (NC)", "Scheme Fees (NC)", "Interchange (NC)", "Batch Number"]
+    """Settlement details report, extended header exactly as in Adyen's published sample file."""
     with open(path, "w", newline="") as f:
-        w = csv.writer(f)
-        w.writerow(cols)
+        w = csv.DictWriter(f, fieldnames=ADYEN_HEADER)
+        w.writeheader()
         for p in payouts:
             batch = p.id.rsplit("-", 1)[1]
             for l in p.lines:
-                base = ["DemoCompany", "DemoShopEUR", l.ref if l.type != "fee" else "", l.order, "visa",
-                        l.ts, "CET"]
+                r = {"Company Account": "DemoCompany", "Merchant Account": "DemoShopEUR", "Creation Date": l.ts,
+                     "TimeZone": "CEST", "Creation Date (AMS)": l.ts, "Net Currency": "EUR", "Batch Number": batch,
+                     "Booking Date": l.ts, "Booking Date TimeZone": "CEST", "Booking Date (AMS)": l.ts}
+                if l.type in ("charge", "refund", "chargeback"):
+                    r.update({"Psp Reference": l.ref if l.type == "charge" else l.id[:16],
+                              "Merchant Reference": l.order, "Payment Method": "visa",
+                              "Modification Reference": l.id[:16] if l.type == "charge" else l.ref,
+                              "Gross Currency": l.orig_cur or "EUR",
+                              "Exchange Rate": str(l.fx_rate) if l.fx_rate else "1.0",
+                              "Payment Method Variant": "visa", "Acquirer": "DemoAcquirer"})
+                    gc_amt = l.orig if l.orig_cur else abs(l.gross)
                 if l.type == "charge":
-                    c, m, s, i = l.fee_parts
-                    w.writerow(base + ["Settled", "", "EUR", "", l.gross, 1, "EUR", "", l.net, c, m, s, i, batch])
+                    c, m, sch, i = l.fee_parts
+                    r.update({"Type": "Settled", "Gross Credit (GC)": gc_amt, "Net Credit (NC)": l.net,
+                              "Commission (NC)": c, "Markup (NC)": m, "Scheme Fees (NC)": sch,
+                              "Interchange (NC)": i, "AdditionalType": "FundsRelease"})
                 elif l.type == "refund":
-                    w.writerow(base + ["Refunded", "", "EUR", -l.gross, "", 1, "EUR", -l.net, "", "", "", "", "", batch])
+                    r.update({"Type": "Refunded", "Gross Debit (GC)": gc_amt, "Net Debit (NC)": -l.net})
                 elif l.type == "chargeback":
-                    w.writerow(base + ["Chargeback", "", "EUR", -l.gross, "", 1, "EUR", -l.net, "", "", "", "", "", batch])
+                    r.update({"Type": "Chargeback", "Gross Debit (GC)": gc_amt, "Net Debit (NC)": -l.net})
                 elif l.type == "chargeback_fee":
-                    w.writerow(base + ["Fee", "", "EUR", "", "", 1, "EUR", l.fee, "", "", "", "", "", batch])
+                    r.update({"Type": "Fee", "Merchant Reference": l.order, "Modification Reference": l.modref,
+                              "Net Debit (NC)": l.fee})
                 elif l.type == "fee":
-                    w.writerow(base[:3] + ["", "", l.ts, "CET", "InvoiceDeduction", "", "EUR", "", "", 1, "EUR",
-                                           l.fee, "", "", "", "", "", batch])
-            w.writerow(["DemoCompany", "DemoShopEUR", "", "", "", f"{p.paid} 06:00:00", "CET", "MerchantPayout",
-                        p.ref, "EUR", "", "", 1, "EUR", p.amount, "", "", "", "", "", batch])
+                    typ = "InvoiceDeduction" if l.modref.startswith("Invoice") else "Fee"
+                    r.update({"Type": typ, "Modification Reference": l.modref, "Net Debit (NC)": l.fee})
+                w.writerow(r)
+            w.writerow({"Company Account": "DemoCompany", "Merchant Account": "DemoShopEUR",
+                        "Creation Date": f"{p.paid} 06:00:00", "TimeZone": "CEST",
+                        "Creation Date (AMS)": f"{p.paid} 06:00:00", "Type": "MerchantPayout",
+                        "Modification Reference": f"{p.ref} batch {batch}, DemoShopEUR",
+                        "Net Currency": "EUR", "Net Debit (NC)": p.amount, "Batch Number": batch})
 
 
-def _write_camt(path, bank, start, end):
+def _write_camt(path, bank, start, end, seed):
+    """camt.053.001.02 following the Dutch Payments Association implementation guideline structure."""
+    opening = Decimal("25000.00")
+    in_rng = [r for r in bank if start <= r["date"] <= end]
+    closing = opening + sum((r["amount"] for r in in_rng), Z)
     ntries = []
-    for r in bank:
+    for r in in_rng:
         amt = r["amount"]
-        ind = "CRDT" if amt > 0 else "DBIT"
-        party = "Dbtr" if amt > 0 else "Cdtr"
+        credit = amt > 0
+        ind = "CRDT" if credit else "DBIT"
+        party, acct = ("Dbtr", "DbtrAcct") if credit else ("Cdtr", "CdtrAcct")
+        fam = "RCDT" if credit else "ICDT"
         ntries.append(f"""   <Ntry>
-    <Amt Ccy="EUR">{abs(amt)}</Amt><CdtDbtInd>{ind}</CdtDbtInd><Sts>BOOK</Sts>
-    <BookgDt><Dt>{r['date']}</Dt></BookgDt><ValDt><Dt>{r['date']}</Dt></ValDt>
+    <Amt Ccy="EUR">{abs(amt)}</Amt>
+    <CdtDbtInd>{ind}</CdtDbtInd>
+    <Sts>BOOK</Sts>
+    <BookgDt><Dt>{r['date']}</Dt></BookgDt>
+    <ValDt><Dt>{r['date']}</Dt></ValDt>
     <AcctSvcrRef>{r['id']}</AcctSvcrRef>
-    <NtryDtls><TxDtls><RltdPties><{party}><Nm>{r['cp']}</Nm></{party}></RltdPties>
-     <RmtInf><Ustrd>{r['rmt']}</Ustrd></RmtInf></TxDtls></NtryDtls>
+    <BkTxCd><Domn><Cd>PMNT</Cd><Fmly><Cd>{fam}</Cd><SubFmlyCd>ESCT</SubFmlyCd></Fmly></Domn></BkTxCd>
+    <NtryDtls><TxDtls>
+     <Refs><EndToEndId>{r['id']}E2E</EndToEndId></Refs>
+     <AmtDtls><TxAmt><Amt Ccy="EUR">{abs(amt)}</Amt></TxAmt></AmtDtls>
+     <RltdPties><{party}><Nm>{r['cp']}</Nm></{party}><{acct}><Id><IBAN>NL02ABNA0123456789</IBAN></Id></{acct}></RltdPties>
+     <RmtInf><Ustrd>{r['rmt']}</Ustrd></RmtInf>
+    </TxDtls></NtryDtls>
    </Ntry>""")
+    bal = lambda code, amt, d: (f'   <Bal><Tp><CdOrPrtry><Cd>{code}</Cd></CdOrPrtry></Tp><Amt Ccy="EUR">{abs(amt)}</Amt>'  # noqa
+                                f'<CdtDbtInd>{"CRDT" if amt >= 0 else "DBIT"}</CdtDbtInd><Dt><Dt>{d}</Dt></Dt></Bal>')
     xml = f"""<?xml version="1.0" encoding="UTF-8"?>
-<Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.02">
+<Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.02" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
  <BkToCstmrStmt>
-  <GrpHdr><MsgId>DEMO-{start}</MsgId><CreDtTm>{end}T08:00:00</CreDtTm></GrpHdr>
+  <GrpHdr><MsgId>DEMO{seed:04d}{end:%Y%m%d}</MsgId><CreDtTm>{end}T08:00:00</CreDtTm></GrpHdr>
   <Stmt>
-   <Id>STMT-{start}</Id>
+   <Id>DEMO{seed:04d}-{start:%Y%m%d}</Id>
+   <ElctrncSeqNb>{start:%j}</ElctrncSeqNb>
+   <CreDtTm>{end}T08:00:00</CreDtTm>
    <Acct><Id><IBAN>NL91ABNA0417164300</IBAN></Id><Ccy>EUR</Ccy></Acct>
-   <FrToDt><FrDtTm>{start}T00:00:00</FrDtTm><ToDtTm>{end}T23:59:59</ToDtTm></FrToDt>
+{bal("OPBD", opening, start)}
+{bal("CLBD", closing, end)}
 {chr(10).join(ntries)}
   </Stmt>
  </BkToCstmrStmt>
@@ -505,3 +607,37 @@ def _write_ledger(path, ledger):
             a = r["amount"]
             w.writerow([r["entry_id"], r["date"], r["account"], r["offset"], r["desc"], r["ref"],
                         a if a > 0 else "", -a if a < 0 else "", "EUR"])
+
+
+GL_NAMES = {"1100": "Bank", "1105": "Tussenrekening Stripe", "1106": "Tussenrekening Mollie",
+            "1107": "Tussenrekening Adyen", "1300": "Debiteuren", "1520": "Te vorderen btw",
+            "4410": "Transactiekosten PSP", "4420": "Chargebacks", "0999": "Beginbalans"}
+
+
+def _write_exact(path, ledger, rng):
+    """Exact Online REST financialtransaction/TransactionLines, OData v2 JSON. Each ledger row becomes one
+    entry with the clearing line and its offset line(s). Dates as /Date(ms)/; AmountDC debit positive."""
+    import uuid
+    rows = []
+    for n, r in enumerate(sorted(ledger, key=lambda r: (r["date"], r["entry_id"])), start=1):
+        eid = str(uuid.UUID(int=rng.getrandbits(128)))
+        ms = calendar.timegm(r["date"].timetuple()) * 1000   # UTC midnight, as Exact returns date-only fields
+        off = r["offset"] or "0999"
+        typ, jc, jd = (10, "90", "Memoriaal") if not r["offset"] else \
+            ((40, "20", "Bank") if off == "1100" else (90, "90", "Memoriaal"))
+        amt = r["amount"]
+        offsets = [(off, -amt)]
+        if off == "4410" and r["account"] == CLEARING["mollie"]:
+            net = _q(-amt / Decimal("1.21"))
+            offsets = [("4410", net), ("1520", -amt - net)]
+        lines = [(r["account"], amt)] + offsets
+        for ln, (code, a) in enumerate(lines, start=1):
+            rows.append({"ID": str(uuid.UUID(int=rng.getrandbits(128))), "EntryID": eid,
+                         "EntryNumber": 26000000 + n, "LineNumber": ln, "Date": f"/Date({ms})/",
+                         "FinancialYear": r["date"].year, "FinancialPeriod": r["date"].month,
+                         "JournalCode": jc, "JournalDescription": jd, "Type": typ,
+                         "GLAccountCode": code, "GLAccountDescription": GL_NAMES.get(code, code),
+                         "AmountDC": float(a), "AmountFC": float(a), "Currency": "EUR",
+                         "Description": r["desc"], "YourRef": r["ref"] or None, "Status": 50,
+                         "Division": 1234567})
+    Path(path).write_text(json.dumps({"d": {"results": rows}}, indent=1))
