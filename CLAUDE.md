@@ -37,7 +37,7 @@ Output: a proof, to the cent, of each PSP clearing account. Every difference is 
 - `tests/fixtures/`: Adyen docs rows and full published sample, Mollie docs settlement, ABN AMRO camt.053 sample, Exact Online trial exports (transactions, GL accounts)
 
 ## Current step (update when it changes)
-Phase 3 (M1 demo slice), opened by the owner on 2026-09-24 with two Phase 1 items still pending. 3.1, 3.2, 3.3 and the export half of 3.4 are done (`export.py`, `breaks.xlsx`, decision-aware import files). **Open in 3.4:** second import attempt in the Exact trial. First attempt learned: the wizard accepts `;` + decimal `,` + `dd-mm-yyyy` and auto-maps the header fields, but imports the header row as data unless skipped (`csv_header_row`), refuses memorial lines on Debiteuren 1300 without a relation (sale-side entries now use `suspense`), and needs GL accounts 1105/1106/1107/1150 to exist. If the second attempt still fails on the header row, default `csv_header_row` to False. Next after that: **3.5 hosted demo on synthetic data, EU hosting** (owner owns the account), then 3.6 ledger conventions.
+Phase 3 (M1 demo slice), opened by the owner on 2026-09-24 with two Phase 1 items still pending. 3.1 to 3.4 are done. `journal_entries.csv` imported into the Exact trial on 2026-09-24 (17 bookings, 0 errors) via Import/Export > Financial > Memorial entries > Import: no header lines per booking, new booking at a changing value in column 1, `;`, decimal `,`, headerless file (`csv_header_row` now defaults to False), header fields mapped by hand (Document number, Diary: Code, Financial year, Period), line fields on the next step. Constraints learned: memorial lines on Debiteuren need a relation (sale-side entries use `suspense`); GL accounts must exist. Next: **3.5 hosted demo on synthetic data, EU hosting** (owner owns the account; ask which provider), then 3.6 ledger conventions.
 
 Stack decision (owner delegated, 2026-09-24): FastAPI + Jinja2 for the web layer as the optional `[web]` extra; the engine, parsers and CLI stay stdlib-only. M1 runs locally (`payrecon serve`); the same app is hosted on synthetic data in 3.5.
 
@@ -49,8 +49,9 @@ Verified against real files:
 - ABN AMRO camt.053 (2013 sample): Sts, batched TxDtls, entries without NtryDtls, duplicate AcctSvcrRef, Strd references, AddtlNtryInf tags
 - Exact Online Transactions CSV: UTF-16 tab layout, Dutch amounts, dd-mm-yyyy, AmountDC debit positive, multi-line bank entries
 - Adyen: Balancetransfer, Settled (EUR, USD with FX), Fee rows; a whole batch nets to 0.00
+- Exact Online memorial import: `journal_entries.csv` layout books in a trial administration
 
 Unverified so far:
 - Stripe CSV column order and timestamp format
 - Adyen Refunded and MerchantPayout rows (docs example only)
-- Exact Type codes on the CSV export (the default column set has no TransactionType column); import of `journal_entries.csv` into a trial company (roadmap 3.4)
+- Exact Type codes on the CSV export (the default column set has no TransactionType column)
