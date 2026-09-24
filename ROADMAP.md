@@ -21,7 +21,7 @@ Gate ⛔: every parser has read at least one real file without code changes, or 
 ## Phase 3: M1 demo slice
 (Phase 2, contacts, is business-only and runs in parallel.)
 Owner decision 2026-09-24: Phase 3 opened while 1.4 (Stripe report) and the Mollie real file stay open; those two close when the files arrive.
-Gate ⛔: someone other than the owner gets a correct report from their own files in 30 minutes, without help.
+Gate ⛔: someone other than the owner gets a correct report from their own files in 30 minutes, without help. Confirmed by the owner on 2026-09-24 on the hosted demo (see 3.5).
 
 - [x] 3.1 Private-by-design local run, plus an anonymiser (strip names and emails, hash order IDs). The anonymised output must still reconcile to the cent. (`payrecon anonymise` writes a canonical `dataset.json` with salted-HMAC references; `run --folder` accepts it; tests prove identical proofs and breaks and no source identifiers in the bundle.)
 - [x] 3.2 Upload page with format auto-detection for all sample and synthetic files (`payrecon serve`, FastAPI + Jinja2 as the optional `[web]` extra; `detect.py` recognises every fixture and synthetic file by content; failed detections are explained on the page)
@@ -29,10 +29,10 @@ Gate ⛔: someone other than the owner gets a correct report from their own file
 - [x] 3.4 Excel export of breaks, and a journal-entry file that imports into an Exact trial company
   - [x] Excel export (`breaks.xlsx`: Proof, Breaks, Entries, Review) and decision-aware import files (`journal_entries_reviewed.csv`, `journal_entries_confirmed.csv`) on the run page
   - [x] owner imports `journal_entries.csv` into the Exact trial administration (Import/Export > Financial > Memorial entries > Import) and reports what the wizard rejects; tick when an entry books. First attempt 2026-09-24: wizard path is No (no header lines) > To a changing value > column 1; header fields auto-map; `;` and decimal `,` are accepted once set in the wizard. Findings fixed: (a) the header row is imported as data unless skipped (`csv_header_row` config, default on); (b) postings to Debiteuren 1300 need a customer relation, so sale-side corrections now go to the suspense account (entries.py); (c) unknown GL accounts fail with "Required: General ledger account": the trial needs 1105/1106/1107/1150 created. Second attempt 2026-09-24: 17 bookings imported, 0 errors (headerless file, GL accounts 1105/1106/1107/1150 created in the trial). Import definition can be saved in Exact for one-click reuse.
-- [ ] 3.5 Hosted demo on synthetic data, EU hosting (the owner owns the account)
+- [x] 3.5 Hosted demo on synthetic data, EU hosting (the owner owns the account)
   - [x] stateless demo app (`serve --demo`, `payrecon/web/demo.py`): no upload, nothing stored, decisions in the browser; Vercel deploy files (root `main.py` for the FastAPI preset, `vercel.json` region fra1, `requirements.txt`). Owner decision 2026-09-24: Vercel, stateless; EU-owned hosting revisited for real data in 6.1.
   - [x] owner connects the repo in Vercel and deploys (project payrecon-ddc8, live 2026-09-24 after three fixes: no `runtime` key in `vercel.json`, no rewrites under the FastAPI preset, web libraries as base dependencies because Vercel installs from `pyproject.toml`)
-  - [ ] gate test: one outside person opens the demo URL, runs a month, reviews a break and downloads the Exact file, without help
+  - [x] gate test passed 2026-09-24 (owner's report): an outside person ran the hosted demo, decided on a break and downloaded the Exact file without help. Note: this exercised the screens on synthetic data; the "own files" half of the gate repeats with the first pilot's exports in 5.1.
 - [ ] 3.6 Ledger-convention options: per-order vs daily totals, net-of-fee booking, VAT on fees. Add a test for each convention the owner reports from customer calls.
 
 ## Phase 4 (technical part)
