@@ -1,5 +1,7 @@
 # payrecon — M0 reconciliation engine
 
+![tests](https://github.com/deekochar92/payrecon/actions/workflows/tests.yml/badge.svg)
+
 Multi-PSP payout reconciliation for EU finance teams. This first milestone (M0) matches Stripe, Mollie and Adyen settlement data against a camt.053 bank statement and the ledger's PSP clearing accounts. For each clearing account it proves the balance to the cent. Every difference comes out as one of 12 classified breaks, with a plain-language explanation and a proposed journal entry.
 
 ## Quick start
