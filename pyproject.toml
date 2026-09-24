@@ -1,0 +1,12 @@
+[project]
+name = "payrecon"
+version = "0.0.1"
+description = "Multi-PSP payout reconciliation engine (M0)"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

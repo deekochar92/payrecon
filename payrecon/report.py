@@ -1,0 +1,115 @@
+"""Outputs: HTML break report, journal-entry CSV (Exact-style import), breaks JSON."""
+from __future__ import annotations
+
+import csv
+import html
+import json
+from collections import Counter
+from decimal import Decimal
+from pathlib import Path
+
+from .explain import PSP_NAMES, eur
+from .models import BREAK_LABELS, BreakClass, Result
+
+ORDER = [BreakClass.UNEXPLAINED, BreakClass.MISSING_PAYOUT, BreakClass.UNKNOWN_BANK_CREDIT,
+         BreakClass.SALE_UNBOOKED, BreakClass.DUPLICATE_POSTING, BreakClass.CHARGEBACK_UNBOOKED,
+         BreakClass.REFUND_UNBOOKED, BreakClass.REFUND_CROSS_PERIOD, BreakClass.FEE_UNBOOKED,
+         BreakClass.FX_VARIANCE, BreakClass.AMOUNT_MISMATCH, BreakClass.PAYOUT_INTEGRITY,
+         BreakClass.IN_TRANSIT]
+
+
+def write_all(res: Result, out: str | Path) -> dict:
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    paths = {"html": out / "report.html", "entries": out / "journal_entries.csv", "json": out / "breaks.json"}
+    paths["html"].write_text(render_html(res))
+    write_entries(res, paths["entries"])
+    paths["json"].write_text(json.dumps(to_json(res), indent=2, default=str))
+    return {k: str(v) for k, v in paths.items()}
+
+
+def to_json(res: Result) -> dict:
+    return {
+        "period": [str(res.period_start), str(res.period_end)], "as_of": str(res.as_of), "stats": res.stats,
+        "proofs": [p.__dict__ for p in res.proofs],
+        "breaks": [{"class": b.cls.value, "layer": b.layer, "psp": b.psp, "key": b.key, "amount": str(b.amount),
+                    "proof_effect": str(b.proof_effect), "explanation": b.explanation, "sources": b.source_ids,
+                    "entry": None if not b.entry else {
+                        "date": str(b.entry.date), "reference": b.entry.reference, "description": b.entry.description,
+                        "lines": [{"account": l.account, "debit": str(l.debit), "credit": str(l.credit)}
+                                  for l in b.entry.lines]}}
+                   for b in res.breaks],
+    }
+
+
+def write_entries(res: Result, path: Path) -> None:
+    with open(path, "w", newline="") as f:
+        w = csv.writer(f, delimiter=";")
+        w.writerow(["Journal", "Date", "EntryNumber", "GLAccount", "Description", "Debit", "Credit", "YourRef"])
+        n = 0
+        for b in res.breaks:
+            if not b.entry:
+                continue
+            n += 1
+            for l in b.entry.lines:
+                w.writerow(["90", b.entry.date or res.period_end, f"RC{n:04d}", l.account, l.description,
+                            l.debit or "", l.credit or "", b.entry.reference])
+
+
+def render_html(res: Result) -> str:
+    e = html.escape
+    counts = Counter(b.cls for b in res.breaks)
+    action = [b for b in res.breaks if b.cls != BreakClass.IN_TRANSIT]
+    proof_rows = "".join(
+        f"<tr><td>{e(PSP_NAMES.get(p.psp, p.psp))}</td><td>{eur(p.opening)}</td><td>{eur(p.sales)}</td>"
+        f"<td>{eur(p.refunds)}</td><td>{eur(p.chargebacks)}</td><td>{eur(p.fees)}</td>"
+        f"<td>{eur(p.payouts_arrived)}</td><td><b>{eur(p.expected_closing)}</b></td>"
+        f"<td><b>{eur(p.ledger_closing)}</b></td><td>{eur(p.difference)}</td><td>{eur(p.explained)}</td>"
+        f"<td class='{'ok' if p.unexplained == 0 else 'bad'}'>{eur(p.unexplained)}</td></tr>"
+        for p in res.proofs)
+    groups = []
+    for cls in ORDER:
+        bs = [b for b in res.breaks if b.cls == cls]
+        if not bs:
+            continue
+        rows = []
+        for b in bs:
+            je = ""
+            if b.entry:
+                je = "<br>".join(
+                    f"{'Dr' if l.debit else 'Cr'} {e(l.account)} {eur(l.debit or l.credit)}" for l in b.entry.lines)
+            rows.append(f"<tr><td>{e(PSP_NAMES.get(b.psp, b.psp))}</td><td class='num'>{eur(b.amount)}</td>"
+                        f"<td>{e(b.explanation)}</td><td class='je'>{je or '—'}</td></tr>")
+        total = sum((b.amount for b in bs), Decimal("0"))
+        groups.append(f"<h3>{e(BREAK_LABELS[cls])} <span class='muted'>· {len(bs)} · {eur(total)}</span></h3>"
+                      f"<table><thead><tr><th>PSP</th><th>Amount</th><th>What happened</th>"
+                      f"<th>Proposed entry</th></tr></thead><tbody>{''.join(rows)}</tbody></table>")
+    s = res.stats
+    return f"""<!doctype html><html><head><meta charset="utf-8"><title>Payout reconciliation {res.period_start:%B %Y}</title>
+<style>
+:root{{--bg:#fff;--fg:#1d1d1f;--muted:#6e6e73;--line:#e5e5ea;--ok:#1a7f37;--bad:#c62828;--card:#f6f6f8}}
+@media (prefers-color-scheme:dark){{:root{{--bg:#131316;--fg:#ececf0;--muted:#9a9aa3;--line:#2c2c33;--ok:#5bd17a;--bad:#ff7a7a;--card:#1c1c21}}}}
+body{{font:14px/1.45 -apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--fg);margin:0;padding:24px 16px;max-width:1200px;margin:auto}}
+h1{{font-size:22px;margin:0 0 4px}} h2{{font-size:17px;margin:28px 0 8px}} h3{{font-size:15px;margin:22px 0 6px}}
+.muted{{color:var(--muted);font-weight:400}} .kpis{{display:flex;gap:12px;flex-wrap:wrap;margin:16px 0}}
+.kpi{{background:var(--card);border-radius:10px;padding:10px 14px;min-width:130px}} .kpi b{{display:block;font-size:20px}}
+table{{border-collapse:collapse;width:100%;font-size:13px}} th,td{{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}}
+th{{color:var(--muted);font-weight:500}} .num{{white-space:nowrap;text-align:right}} .je{{white-space:nowrap;font-family:ui-monospace,monospace;font-size:12px}}
+.ok{{color:var(--ok);font-weight:600}} .bad{{color:var(--bad);font-weight:600}} .wrap{{overflow-x:auto}}
+</style></head><body>
+<h1>Payout reconciliation · {res.period_start:%-d %b} – {res.period_end:%-d %b %Y}</h1>
+<div class="muted">Data as of {res.as_of:%-d %b %Y} · generated by payrecon M0</div>
+<div class="kpis">
+<div class="kpi"><b>{s['settlement_lines_in_period']:,}</b>settlement lines</div>
+<div class="kpi"><b>{s['payouts_in_period']}</b>payouts</div>
+<div class="kpi"><b>{s['matches']:,}</b>matches</div>
+<div class="kpi"><b>{len(action)}</b>breaks to review</div>
+<div class="kpi"><b>{counts.get(BreakClass.IN_TRANSIT, 0)}</b>in transit</div>
+<div class="kpi"><b>{counts.get(BreakClass.UNEXPLAINED, 0)}</b>unexplained</div>
+</div>
+<h2>Clearing-account proof</h2>
+<p class="muted">Expected closing = opening + sales + refunds + chargebacks + fees + payouts arrived. The difference to the ledger must be fully explained by the breaks below.</p>
+<div class="wrap"><table><thead><tr><th>PSP</th><th>Opening</th><th>Sales</th><th>Refunds</th><th>Chargebacks</th><th>Fees</th><th>Payouts arrived</th><th>Expected closing</th><th>Ledger closing</th><th>Difference</th><th>Explained</th><th>Unexplained</th></tr></thead><tbody>{proof_rows}</tbody></table></div>
+<h2>Breaks</h2>
+<div class="wrap">{''.join(groups)}</div>
+</body></html>"""

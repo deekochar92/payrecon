@@ -1,0 +1,29 @@
+"""Load a folder (or explicit files) of source exports into a Dataset."""
+from __future__ import annotations
+
+from pathlib import Path
+
+from .config import Config
+from .models import Dataset
+from .parsers import parse_adyen, parse_camt053, parse_ledger, parse_mollie, parse_stripe
+
+
+def load(stripe=None, mollie=None, adyen=None, bank=None, ledger=None, cfg: Config | None = None) -> Dataset:
+    cfg = cfg or Config()
+    lines, payouts = [], []
+    for path, fn in ((stripe, parse_stripe), (mollie, parse_mollie), (adyen, parse_adyen)):
+        if path:
+            ls, ps = fn(path)
+            lines += ls
+            payouts += ps
+    return Dataset(lines=lines, payouts=payouts,
+                   bank=parse_camt053(bank) if bank else [],
+                   ledger=parse_ledger(ledger, cfg) if ledger else [])
+
+
+def load_folder(folder: str | Path, cfg: Config | None = None) -> Dataset:
+    f = Path(folder)
+    pick = lambda name: str(f / name) if (f / name).exists() else None  # noqa: E731
+    return load(stripe=pick("stripe_payout_reconciliation.csv"), mollie=pick("mollie_settlements.json"),
+                adyen=pick("adyen_settlement_details.csv"), bank=pick("bank_camt053.xml"),
+                ledger=pick("ledger_export.csv"), cfg=cfg)
