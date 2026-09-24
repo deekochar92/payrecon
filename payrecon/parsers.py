@@ -59,6 +59,7 @@ def parse_stripe(path: str | Path) -> tuple[list[SettlementLine], list[Payout]]:
     lines: list[SettlementLine] = []
     by_payout: dict[str, list[SettlementLine]] = defaultdict(list)
     payout_date: dict[str, date] = {}
+    trace: dict[str, str] = {}
     with open(path, newline="") as f:
         for r in csv.DictReader(f):
             t = STRIPE_TYPES.get(r["reporting_category"].strip(), LineType.ADJUSTMENT)
@@ -68,6 +69,8 @@ def parse_stripe(path: str | Path) -> tuple[list[SettlementLine], list[Payout]]:
             if cf_cur and cf_cur != cur:
                 orig_amt, orig_cur = _m(r["customer_facing_amount"]), cf_cur
             pid = r.get("automatic_payout_id", "").strip() or None
+            if pid and (r.get("trace_id") or "").strip():
+                trace[pid] = r["trace_id"].strip()
             line = SettlementLine(
                 psp="stripe", line_id=r["balance_transaction_id"], type=t,
                 gross=_m(r["gross"]), fee=_m(r["fee"]), net=_m(r["net"]), currency=cur,
@@ -78,9 +81,11 @@ def parse_stripe(path: str | Path) -> tuple[list[SettlementLine], list[Payout]]:
             lines.append(line)
             if pid:
                 by_payout[pid].append(line)
+                # Stripe docs: automatic_payout_effective_at is the date the payout is expected to
+                # arrive in the bank. We use it as the payout date; the L1 window covers both.
                 payout_date[pid] = _d(r["automatic_payout_effective_at"])
     payouts = [Payout(psp="stripe", payout_id=pid, amount=sum((l.net for l in ls), Decimal("0.00")),
-                      currency=ls[0].currency, paid_date=payout_date[pid], bank_reference=pid,
+                      currency=ls[0].currency, paid_date=payout_date[pid], bank_reference=trace.get(pid, pid),
                       amount_from_lines=True)
                for pid, ls in by_payout.items()]
     return lines, payouts
@@ -161,17 +166,22 @@ def parse_adyen(path: str | Path) -> tuple[list[SettlementLine], list[Payout]]:
             lt = LineType.CHARGE
         elif t == "Refunded":
             lt = LineType.REFUND
-        elif t == "Chargeback":
+        elif t in ("Chargeback", "SecondChargeback"):
             lt = LineType.CHARGEBACK
         elif t == "Fee":
             lt = LineType.CHARGEBACK_FEE if r["Merchant Reference"] in cb_refs else LineType.FEE
-        elif t in ("InvoiceDeduction", "PaymentCost"):
+        elif t in ("InvoiceDeduction", "PaymentCost", "MiscCosts"):
             lt = LineType.FEE
+        elif t == "ReserveAdjustment":
+            lt = LineType.RESERVE
         else:
             lt = LineType.ADJUSTMENT
-        fee = gross - net if lt in (LineType.CHARGE, LineType.REFUND, LineType.CHARGEBACK) else -net
         if lt in (LineType.FEE, LineType.CHARGEBACK_FEE):
-            gross = Decimal("0.00")
+            gross, fee = Decimal("0.00"), -net
+        elif lt in (LineType.RESERVE, LineType.ADJUSTMENT) and gross == 0:
+            gross, fee = net, Decimal("0.00")      # corrections carry only a net amount
+        else:
+            fee = gross - net
         lines.append(SettlementLine(
             psp="adyen", line_id=f"adyen-{r['Psp Reference'] or i}-{t}", type=lt, gross=gross,
             fee=fee, net=net, currency=cur, event_date=d, payout_id=pid,

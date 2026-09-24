@@ -260,7 +260,9 @@ def generate(seed: int, out: str | Path, period_start: date = date(2026, 8, 1),
     gt.append({"class": "missing_payout", "psp": missing.psp, "key": missing.id, "amount": str(missing.amount)})
     gt.append({"class": "unknown_bank_credit", "psp": "stripe", "key": unk["id"], "amount": str(unk_amt)})
     for p in payouts:
-        if in_p(p.paid) and p.arrival > period_end and p is not missing:
+        # Stripe exports only the expected arrival date, so a Stripe payout arriving after period
+        # end is simply still at Stripe from the engine's point of view: not "in transit".
+        if in_p(p.paid) and p.arrival > period_end and p is not missing and p.psp != "stripe":
             gt.append({"class": "in_transit", "psp": p.psp, "key": p.id, "amount": str(p.amount)})
 
     # ------------------------------------------------------------ ledger (correct first)
@@ -401,7 +403,7 @@ def _write_stripe(path, payouts):
                 cf_amt = l.orig if l.orig_cur else abs(l.gross)
                 w.writerow([l.id, l.ts, str(p.paid), "eur", l.gross, l.fee, l.net, cat[l.type], l.ref,
                             f"Order {l.order}", cf_amt, (l.orig_cur or "EUR").lower(), p.id,
-                            f"{p.paid} 00:00:00", l.order])
+                            f"{p.arrival} 00:00:00", l.order])
 
 
 def _write_mollie(path, payouts):
