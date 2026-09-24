@@ -46,7 +46,7 @@ def test_review_screen_round_trip(run):
     breaks = json.loads((run_dir / "breaks.json").read_text())["breaks"]
     before = (run_dir / "breaks.json").read_bytes()
     page = client.get(url).text
-    assert "Review" in page and f"{len(breaks)} open" in page and "Confirm" in page
+    assert "Review" in page and f'data-count="open">{len(breaks)}<' in page and "Confirm" in page
     fee = next(b for b in breaks if b["class"] == "fee_unbooked")
     r = client.post(f"{url}/decide", data={"break_id": fee["id"], "action": "confirm", "comment": "seen it"},
                     follow_redirects=False)
@@ -56,7 +56,7 @@ def test_review_screen_round_trip(run):
     other = next(b for b in breaks if b["class"] == "missing_payout")
     client.post(f"{url}/decide", data={"break_id": other["id"], "action": "dismiss"})
     page = client.get(url).text
-    assert "1 confirmed" in page and "1 changed" in page and "1 dismissed" in page
+    assert all(f'data-count="{k}">1<' in page for k in ("confirmed", "changed", "dismissed"))
     assert "seen it" in page and "→ Duplicate posting" in page and "Reopen" in page
     saved = json.loads((run_dir / "decisions.json").read_text())
     assert saved[fee["id"]]["status"] == "confirmed" and saved[sale["id"]]["new_class"] == "duplicate_posting"

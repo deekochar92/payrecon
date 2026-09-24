@@ -56,11 +56,12 @@ def main(argv=None) -> int:
     sv.add_argument("--host", default="127.0.0.1")
     sv.add_argument("--port", type=int, default=8765)
     sv.add_argument("--data-dir", default="payrecon_runs")
+    sv.add_argument("--demo", action="store_true", help="stateless demo: synthetic months only, no uploads, nothing stored")
     a = ap.parse_args(argv)
 
     if a.cmd == "serve":
         from .web.app import serve
-        serve(a.host, a.port, a.data_dir)
+        serve(a.host, a.port, a.data_dir, demo=a.demo)
         return 0
 
     if a.cmd == "demo":

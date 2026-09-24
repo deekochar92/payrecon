@@ -27,7 +27,7 @@ tr.st-dismissed td{color:var(--muted)} .comment{font-size:12px;margin-top:4px;co
 </style>
 </head>
 <body>
-<nav><a href="/">payrecon</a><span class="muted">local · nothing leaves this machine</span></nav>
+<nav><a href="/">payrecon</a><span class="muted">{% if demo %}demo · synthetic data · nothing is stored{% else %}local · nothing leaves this machine{% endif %}</span></nav>
 {% block content %}{% endblock %}
 </body>
 </html>

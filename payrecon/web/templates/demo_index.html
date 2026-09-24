@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}payrecon · demo{% endblock %}
+{% block content %}
+<h1>Payout reconciliation, proven to the cent</h1>
+<p class="muted">payrecon matches Stripe, Mollie and Adyen settlements against the bank statement and the ledger's PSP clearing accounts. Every difference comes out as one of 12 classified breaks, with a plain explanation and a proposed journal entry that imports into Exact Online.</p>
+
+<div class="grid">
+<form class="card" method="post" action="/runs/synthetic">
+  <label for="seed">Run a synthetic month</label>
+  <input id="seed" type="number" name="seed" value="3" min="0" max="9999">
+  <button type="submit">Reconcile it</button>
+  <p class="muted">A generated month: ~2,000 settlement lines across three PSPs, a camt.053 statement, an Exact Online ledger, and a dozen planted mistakes to find. Same seed, same month, every time. Try {% for s in seeds %}<a href="/demo/{{ s }}">seed {{ s }}</a>{{ ", " if not loop.last }}{% endfor %}.</p>
+</form>
+<div class="card" style="background:var(--card);border-radius:12px;padding:16px 18px;margin:12px 0">
+  <b>Your own files never come here.</b>
+  <p class="muted">This demo is stateless: nothing you do is stored, and there is no upload. Real exports are reconciled on your own machine with <code>python -m payrecon serve</code>, and if a month has to be shared, the anonymiser strips every name and hashes every reference first.</p>
+  <p class="muted"><a href="https://github.com/deekochar92/payrecon">Source and documentation</a></p>
+</div>
+</div>
+
+<h2>What you will see</h2>
+<table><tbody>
+<tr><td class="muted">Proof</td><td>Per PSP: opening + sales + refunds + chargebacks + fees + payouts arrived = expected closing, against the ledger, difference fully explained.</td></tr>
+<tr><td class="muted">Breaks</td><td>Fees unbooked, FX variance, refunds unbooked or cross-period, chargebacks, sales unbooked, duplicates, payouts in transit or missing, amount mismatches, unknown bank credits, reserve withheld.</td></tr>
+<tr><td class="muted">Review</td><td>Confirm, re-classify or dismiss each break, with comments. In this demo your decisions stay in your browser.</td></tr>
+<tr><td class="muted">Exports</td><td>Excel workbook and a journal-entries file in Exact Online's memorial import layout.</td></tr>
+</tbody></table>
+{% endblock %}

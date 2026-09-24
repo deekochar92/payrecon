@@ -1,26 +1,37 @@
 {% extends "base.html" %}
 {% block title %}payrecon · {{ run.period }}{% endblock %}
 {% block content %}
-<p class="muted">Run {{ run.id }}{% if run.synthetic_seed is defined %} · synthetic month, seed {{ run.synthetic_seed }}{% endif %}{% if run.config %} · config {{ run.config }}{% endif %}</p>
+{% set base = "/demo/" ~ run.synthetic_seed if demo else "/runs/" ~ run.id %}
+<p class="muted">{% if demo %}Synthetic month, seed {{ run.synthetic_seed }} · {{ run.planted }} planted mistakes{% else %}Run {{ run.id }}{% if run.synthetic_seed is defined %} · synthetic month, seed {{ run.synthetic_seed }}{% endif %}{% if run.config %} · config {{ run.config }}{% endif %}{% endif %}</p>
 <table><thead><tr><th>File</th><th>Detected as</th><th>Evidence</th></tr></thead><tbody>
 {% for f in run.files %}<tr><td>{{ f.name }}</td><td>{{ f.label }}</td><td class="muted">{{ f.evidence }}</td></tr>{% endfor %}
 </tbody></table>
+{% if demo %}
+<p class="actions">
+  <a href="{{ base }}/breaks.xlsx">Excel workbook</a>
+  <a href="{{ base }}/journal_entries.csv">Exact import file</a>
+  <a href="{{ base }}/breaks.json">breaks.json</a>
+  <a href="{{ base }}/report.html">report.html</a>
+  <a href="/">Another month</a>
+</p>
+{% else %}
 <p class="actions"><b>With your decisions applied</b> ·
-  <a href="/runs/{{ run.id }}/reviewed.xlsx">Excel workbook</a>
-  <a href="/runs/{{ run.id }}/journal_entries_reviewed.csv">Exact import: all except dismissed and re-classified</a>
-  <a href="/runs/{{ run.id }}/journal_entries_confirmed.csv">Exact import: confirmed only</a>
+  <a href="{{ base }}/reviewed.xlsx">Excel workbook</a>
+  <a href="{{ base }}/journal_entries_reviewed.csv">Exact import: all except dismissed and re-classified</a>
+  <a href="{{ base }}/journal_entries_confirmed.csv">Exact import: confirmed only</a>
 </p>
 <p class="actions muted">As computed ·
-  <a href="/runs/{{ run.id }}/breaks.xlsx">breaks.xlsx</a>
-  <a href="/runs/{{ run.id }}/journal_entries.csv">journal_entries.csv</a>
-  <a href="/runs/{{ run.id }}/breaks.json">breaks.json</a>
-  <a href="/runs/{{ run.id }}/report.html">report.html</a>
+  <a href="{{ base }}/breaks.xlsx">breaks.xlsx</a>
+  <a href="{{ base }}/journal_entries.csv">journal_entries.csv</a>
+  <a href="{{ base }}/breaks.json">breaks.json</a>
+  <a href="{{ base }}/report.html">report.html</a>
   <a href="/">New run</a>
 </p>
+{% endif %}
 {{ proof | safe }}
 
-<h2 id="review">Review <span class="muted">· {{ summary.open }} open · {{ summary.confirmed }} confirmed · {{ summary.changed }} changed · {{ summary.dismissed }} dismissed</span></h2>
-<p class="muted">Confirm a break as the engine classified it, change its class when you know better, or dismiss it. Amounts are never edited here; a change only re-labels the break. Decisions are saved in this run's folder.</p>
+<h2 id="review">Review <span class="muted">· <span data-count="open">{{ summary.open }}</span> open · <span data-count="confirmed">{{ summary.confirmed }}</span> confirmed · <span data-count="changed">{{ summary.changed }}</span> changed · <span data-count="dismissed">{{ summary.dismissed }}</span> dismissed</span></h2>
+<p class="muted">Confirm a break as the engine classified it, change its class when you know better, or dismiss it. Amounts are never edited here; a change only re-labels the break. {% if demo %}In this demo your decisions are kept in your browser only.{% else %}Decisions are saved in this run's folder.{% endif %}</p>
 {% if error %}<div class="error">{{ error }}</div>{% endif %}
 
 {% for g in groups %}
@@ -31,25 +42,26 @@
 {% for b in g.breaks %}
 {% set d = decisions.get(b.id, {}) %}
 {% set st = d.get("status", "open") %}
-<tr id="b{{ loop.index }}-{{ g.cls }}" class="st-{{ st }}">
+<tr id="b{{ loop.index }}-{{ g.cls }}" class="st-{{ st }}" data-break="{{ b.id }}" data-class="{{ b.class }}">
   <td>{{ b.psp | capitalize }}</td>
   <td class="num">€{{ "{:,.2f}".format(b.amount | float) }}</td>
   <td>{{ b.explanation }}
-    {% for c in d.get("comments", []) %}<div class="comment">💬 {{ c.text }} <span class="muted">{{ c.at[:16].replace("T", " ") }}</span></div>{% endfor %}
+    <div class="comments">{% for c in d.get("comments", []) %}<div class="comment">💬 {{ c.text }} <span class="muted">{{ c.at[:16].replace("T", " ") }}</span></div>{% endfor %}</div>
   </td>
   <td class="je">{% if b.entry %}{% for l in b.entry.lines %}{{ "Dr" if l.debit != "0.00" else "Cr" }} {{ l.account }} €{{ l.debit if l.debit != "0.00" else l.credit }}<br>{% endfor %}{% else %}—{% endif %}</td>
   <td><span class="badge {{ st }}">{{ st }}{% if st == "changed" %} → {{ labels.get(d.new_class, d.new_class) }}{% endif %}</span></td>
   <td>
-    <form method="post" action="/runs/{{ run.id }}/decide" class="decide">
+    <form method="post" action="{{ base }}/decide" class="decide">
       <input type="hidden" name="break_id" value="{{ b.id }}">
       <input name="comment" placeholder="comment (optional)" value="">
       <select name="new_class"><option value="">change to…</option>
         {% for v, l in classes %}{% if v != b.class %}<option value="{{ v }}">{{ l }}</option>{% endif %}{% endfor %}</select>
-      {% if st == "open" %}
+      {% if st == "open" or demo %}
       <button name="action" value="confirm">Confirm</button>
       <button name="action" value="change" class="secondary">Change</button>
       <button name="action" value="dismiss" class="secondary">Dismiss</button>
-      {% else %}
+      {% endif %}
+      {% if st != "open" or demo %}
       <button name="action" value="reopen" class="secondary">Reopen</button>
       {% endif %}
       <button name="action" value="comment" class="secondary">Comment</button>
@@ -59,4 +71,53 @@
 {% endfor %}
 </tbody></table></div>
 {% endfor %}
+
+{% if demo %}
+<script>
+// Demo mode: decisions live in localStorage, keyed by seed and break id. Nothing is sent to the server.
+(function () {
+  const key = "payrecon-demo-{{ run.synthetic_seed }}";
+  const labels = {{ labels | tojson }};
+  let store = {};
+  try { store = JSON.parse(localStorage.getItem(key) || "{}"); } catch (e) { store = {}; }
+  const save = () => { try { localStorage.setItem(key, JSON.stringify(store)); } catch (e) {} };
+  const render = () => {
+    const counts = { open: 0, confirmed: 0, changed: 0, dismissed: 0 };
+    document.querySelectorAll("tr[data-break]").forEach(tr => {
+      const d = store[tr.dataset.break] || { status: "open", comments: [] };
+      counts[d.status] = (counts[d.status] || 0) + 1;
+      tr.className = "st-" + d.status;
+      const badge = tr.querySelector(".badge");
+      badge.className = "badge " + d.status;
+      badge.textContent = d.status + (d.status === "changed" ? " → " + (labels[d.new_class] || d.new_class) : "");
+      tr.querySelector(".comments").innerHTML = (d.comments || []).map(c => '<div class="comment">💬 ' + c.text.replace(/</g, "&lt;") + ' <span class="muted">' + c.at + '</span></div>').join("");
+      tr.querySelectorAll("button[name=action]").forEach(b => {
+        const v = b.value;
+        b.style.display = (v === "comment") || (d.status === "open" ? v !== "reopen" : v === "reopen") ? "" : "none";
+      });
+    });
+    Object.keys(counts).forEach(k => { const el = document.querySelector('[data-count="' + k + '"]'); if (el) el.textContent = counts[k]; });
+  };
+  document.querySelectorAll("form.decide").forEach(form => {
+    form.addEventListener("submit", ev => {
+      ev.preventDefault();
+      const id = form.break_id.value, action = ev.submitter.value;
+      const d = store[id] || { status: "open", new_class: null, comments: [] };
+      const cls = form.querySelector("tr") ? "" : form.closest("tr").dataset.class;
+      if (action === "change") {
+        if (!form.new_class.value) { alert("Choose a class to change to."); return; }
+        if (form.new_class.value === cls) { alert("That is already the break's class; confirm it instead."); return; }
+        d.status = "changed"; d.new_class = form.new_class.value;
+      } else if (action === "confirm") { d.status = "confirmed"; d.new_class = null; }
+      else if (action === "dismiss") { d.status = "dismissed"; d.new_class = null; }
+      else if (action === "reopen") { d.status = "open"; d.new_class = null; }
+      const text = form.comment.value.trim();
+      if (text) { d.comments.push({ text: text.slice(0, 2000), at: new Date().toISOString().slice(0, 16).replace("T", " ") }); form.comment.value = ""; }
+      store[id] = d; save(); render();
+    });
+  });
+  render();
+})();
+</script>
+{% endif %}
 {% endblock %}
