@@ -34,7 +34,7 @@ Output: a proof, to the cent, of each PSP clearing account. Every difference is 
 - `payrecon/synth.py`: synthetic month generator in official formats (including the Exact CSV layout) with planted breaks and ground truth
 - `payrecon/evaluate.py`: scoring against ground truth
 - `config/exact_sample_tenant.json`: tenant config for Exact's sample administration chart of accounts
-- `scripts/stripe_seed.py`: seeds a Stripe test account for the real Stripe report (roadmap 1.4); offline tests in `tests/test_stripe_seed.py`
+- `scripts/stripe_seed.py`: seeds a Stripe test account and downloads the real Stripe report (roadmap 1.4); offline tests in `tests/test_stripe_seed.py`; `tests/test_stripe_real.py` verifies the downloaded report against the ground truth (skips until the CSV exists)
 - `tests/fixtures/`: Adyen docs rows and full published sample, Mollie docs settlement, ABN AMRO camt.053 sample, Exact Online trial exports (transactions, GL accounts)
 
 ## Current step (update when it changes)
