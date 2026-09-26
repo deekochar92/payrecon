@@ -43,7 +43,7 @@ Phase 3 (M1 demo slice), opened by the owner on 2026-09-24 with two Phase 1 item
 Stack decision (owner delegated, 2026-09-24): FastAPI + Jinja2 for the web layer; the engine, parsers and CLI import only the standard library. The web libraries are base dependencies in pyproject.toml because Vercel installs from it and ignores requirements.txt (found 2026-09-24). M1 runs locally (`payrecon serve`); the same app is hosted on synthetic data in 3.5.
 
 Still open from Phase 1:
-- 1.4: Stripe test mode. `scripts/stripe_seed.py` is written; the owner runs it (once a day, three days) and downloads the itemized payout reconciliation report. Then run `parse_stripe` against that file, check it against the `stripe_seed_*.json` ground truth, and add both as fixtures (this closes 1.5 for Stripe). All three days seeded (2026-09-24/25/26; see `stripe_seed_out/`); day labels follow Europe/Amsterdam; the sandbox's payout schedule was switched to daily automatic via live mode. The Reporting API works in the sandbox; `report` mode downloads the CSV once payouts exist (expected from about 2026-09-29, run it around 2026-10-01). Watch for: `payment_metadata[order_id]` only present if the column was selected, `automatic_payout_id` empty for manual payouts, GBP rows with `customer_facing_currency=gbp` and `currency=eur`.
+- 1.4: Stripe test mode. `scripts/stripe_seed.py` is written; the owner runs it (once a day, three days) and downloads the itemized payout reconciliation report. Then run `parse_stripe` against that file, check it against the `stripe_seed_*.json` ground truth, and add both as fixtures (this closes 1.5 for Stripe). All three days seeded (2026-09-24/25/26; see `stripe_seed_out/`); day labels follow Europe/Amsterdam; the sandbox's payout schedule was switched to daily automatic via live mode. The Reporting API works in the sandbox. First report downloaded 2026-09-26: 24 rows, one payout, days 1 and 2 complete (20/30 charges, 3/5 refunds, the dispute), all matching the ground truth via `tests/test_stripe_real.py`. Remaining: run `report` again around 2026-09-28 so day 3's payout is included, then copy the CSV to `tests/fixtures/stripe_test_mode_itemized.csv` (strict coverage) and tick 1.4 and Stripe in 1.5. Watch for: `payment_metadata[order_id]` only present if the column was selected, `automatic_payout_id` empty for manual payouts, GBP rows with `customer_facing_currency=gbp` and `currency=eur`.
 - Mollie has no real file yet; a settlement export from a Mollie test account would close it.
 
 Verified against real files:
@@ -52,7 +52,8 @@ Verified against real files:
 - Adyen: Balancetransfer, Settled (EUR, USD with FX), Fee rows; a whole batch nets to 0.00
 - Exact Online memorial import: `journal_entries.csv` layout books in a trial administration
 
+- Stripe sandbox itemized payout report (2026-09-26, first 24 rows): timestamps `YYYY-MM-DD HH:MM:SS`, columns in the requested order, `source_id` is the charge id (`ch_`), not the payment intent; GBP rows carry `customer_facing_amount` in GBP with `gross`/`fee`/`net` in EUR; the dispute row has gross -61.98, fee 20.00 (the dispute fee), net -81.98; a refund of a GBP charge settles at a slightly different EUR amount than the charge (36.43 vs 36.49); the sandbox paid out about 11 hours after the first charges, not 3 days
+
 Unverified so far:
-- Stripe CSV column order and timestamp format
 - Adyen Refunded and MerchantPayout rows (docs example only)
 - Exact Type codes on the CSV export (the default column set has no TransactionType column)
