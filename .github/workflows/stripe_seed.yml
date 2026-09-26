@@ -1,13 +1,13 @@
 # Roadmap 1.4: seed the Stripe TEST account from the browser (Actions > "stripe seed" > Run workflow).
 # Uses the repository secret STRIPE_TEST_MODE; the script refuses anything but an sk_test_/rk_test_ key.
-# Run it once a day for three days (mode "seed"), then once with mode "report".
-# Each seed run commits stripe_seed_out/stripe_seed_<date>.json to the branch it was run on.
+# Run it once a day for three days (mode "seed"), then mode "report" a few days after the last payout.
+# seed and report runs commit their output (stripe_seed_out/*.json, *.csv) to the branch they were run on.
 name: stripe seed
 on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "dry-run (create nothing), seed (one daily run), report (Reporting API or Dashboard steps)"
+        description: "dry-run (create nothing), seed (one daily run), report (run the itemized payout report, wait, download it)"
         type: choice
         options: [dry-run, seed, report]
         default: dry-run
@@ -31,15 +31,15 @@ jobs:
             report)  python scripts/stripe_seed.py --report ;;
           esac
       - name: Commit ground-truth files
-        if: inputs.mode == 'seed'
+        if: inputs.mode != 'dry-run'
         run: |
           git config user.name "stripe-seed workflow"
           git config user.email "actions@users.noreply.github.com"
-          git add stripe_seed_out/*.json
-          git diff --cached --quiet || git commit -m "Stripe test seed $(date -u +%F): ground truth for roadmap 1.4"
+          git add stripe_seed_out/
+          git diff --cached --quiet || git commit -m "Stripe test ${{ inputs.mode }} $(date -u +%F): roadmap 1.4"
           git push
       - uses: actions/upload-artifact@v4
-        if: inputs.mode == 'seed'
+        if: inputs.mode != 'dry-run'
         with:
           name: stripe-seed-${{ github.run_number }}
           path: stripe_seed_out/

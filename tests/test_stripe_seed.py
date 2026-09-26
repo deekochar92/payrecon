@@ -48,3 +48,11 @@ def test_run_label_follows_amsterdam_day_and_refund_keys_name_the_payment():
     assert run_label(datetime(2026, 9, 24, 21, 20, tzinfo=timezone.utc)) == "2026-09-24"
     assert refund_key("2026-09-25", "pi_a", True) != refund_key("2026-09-25", "pi_b", True)
     assert refund_key("2026-09-25", "pi_a", True) != refund_key("2026-09-25", "pi_a", False)
+
+
+def test_report_interval_is_clamped_to_available_data():
+    day = 86400
+    # data available up to yesterday: end is clamped, start is 45 days before that
+    assert seed.report_interval(100 * day, 0, 99 * day) == (54 * day, 99 * day)
+    # account younger than 45 days: start is clamped to the first available day
+    assert seed.report_interval(100 * day, 90 * day, 99 * day) == (90 * day, 99 * day)

@@ -26,6 +26,7 @@ import json
 import os
 import random
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -46,6 +47,14 @@ def run_label(now: datetime | None = None) -> str:
     """The owner's calendar day (Europe/Amsterdam), not the runner's UTC day: a run at 00:20 local is a new day."""
     now = now or datetime.now(timezone.utc)
     return now.astimezone(ZoneInfo("Europe/Amsterdam")).date().isoformat()
+
+
+def report_interval(now_epoch: int, data_available_start: int, data_available_end: int,
+                    days_back: int = 45) -> tuple[int, int]:
+    """[start, end] for the report run: the last `days_back` days, clamped to what Stripe has data for."""
+    end = min(now_epoch, data_available_end)
+    start = max(end - days_back * 86400, data_available_start)
+    return start, end
 
 
 def refund_key(label: str, payment_intent: str, full: bool) -> str:
@@ -120,6 +129,20 @@ class Stripe:
             raise StripeError(f"{method} {path} -> HTTP {e.code}: {msg}") from None
         except urllib.error.URLError as e:
             raise StripeError(f"cannot reach api.stripe.com: {e.reason}") from None
+
+    def download(self, url: str) -> bytes:
+        """Fetch a finished report file (files.stripe.com); the same key authenticates."""
+        if self.dry_run:
+            return b""
+        req = urllib.request.Request(url)
+        req.add_header("Authorization", self._auth)
+        try:
+            with urllib.request.urlopen(req, timeout=120) as resp:
+                return resp.read()
+        except urllib.error.HTTPError as e:
+            raise StripeError(f"GET {url} -> HTTP {e.code}") from None
+        except urllib.error.URLError as e:
+            raise StripeError(f"cannot download {url}: {e.reason}") from None
 
 
 class StripeError(RuntimeError):
@@ -216,21 +239,49 @@ def run(s: Stripe, label: str, n: int, out_dir: Path, first_run: bool | None) ->
     print(f"\nWrote {path} (ids and order numbers; keep it, it is the ground truth for the fixture test).")
 
 
-def report(s: Stripe) -> None:
-    """Try the Reporting API; some report types are live-mode only, in which case Stripe says so."""
-    today = date.today()
-    first_of_last_month = (date(today.year, today.month, 1) - timedelta(days=1)).replace(day=1)
-    epoch = lambda d: calendar.timegm(d.timetuple())  # noqa: E731
+REPORT_TYPE = "payout_reconciliation.itemized.7"
+
+
+def report(s: Stripe, out_dir: Path, label: str, run_id: str | None = None, wait_seconds: int = 300) -> Path | None:
+    """Create a report run (or reuse `run_id`), wait for it, download the CSV into out_dir.
+
+    Returns the file path, or None when the Reporting API is refused (then the Dashboard steps are printed)."""
     try:
-        rr = s.call("POST", "/reporting/report_runs", {
-            "report_type": "payout_reconciliation.itemized.7",
-            "parameters": {"interval_start": epoch(first_of_last_month), "interval_end": epoch(today),
-                           "columns": REPORT_COLUMNS}})
-        print(f"Report run {rr['id']} status {rr.get('status')}; poll GET /v1/reporting/report_runs/{rr['id']} "
-              f"and download result.url when succeeded.")
+        if run_id is None:
+            rt = s.call("GET", f"/reporting/report_types/{REPORT_TYPE}")
+            now = int(time.time())
+            start, end = report_interval(now, rt.get("data_available_start", 0), rt.get("data_available_end", now))
+            rr = s.call("POST", "/reporting/report_runs", {
+                "report_type": REPORT_TYPE,
+                "parameters": {"interval_start": start, "interval_end": end, "columns": REPORT_COLUMNS}})
+            print(f"Report run {rr['id']} created for {date.fromtimestamp(start)} .. {date.fromtimestamp(end)} "
+                  f"(data available up to {date.fromtimestamp(rt.get('data_available_end', now))}).")
+        else:
+            rr = s.call("GET", f"/reporting/report_runs/{run_id}")
+        waited = 0
+        while rr.get("status") == "pending" and waited < wait_seconds and not s.dry_run:
+            time.sleep(5)
+            waited += 5
+            rr = s.call("GET", f"/reporting/report_runs/{rr['id']}")
+        if rr.get("status") != "succeeded":
+            print(f"Report run {rr['id']} status {rr.get('status')}"
+                  f"{': ' + rr['error'] if rr.get('error') else ''}; run `--fetch {rr['id']}` later.")
+            return None
+        body = s.download(rr["result"]["url"])
+        out_dir.mkdir(parents=True, exist_ok=True)
+        path = out_dir / f"stripe_{REPORT_TYPE.replace('.', '_')}_{label}.csv"
+        path.write_bytes(body)
+        rows = body.decode("utf-8-sig").splitlines()
+        print(f"Wrote {path}: {max(len(rows) - 1, 0)} data rows; columns: {rows[0] if rows else '(empty)'}")
+        if len(rows) <= 1:
+            print("No rows yet: this report lists balance transactions by the payout that paid them out, and the "
+                  "sandbox's first payouts leave three business days after the first charges. Run `report` again "
+                  "a few days after the third seed day.")
+        return path
     except StripeError as e:
         print(f"Reporting API refused in test mode: {e}\n")
         dashboard()
+        return None
 
 
 def dashboard() -> None:
@@ -250,7 +301,8 @@ def main(argv=None) -> int:
     ap.add_argument("--no-fix-schedule", dest="fix_schedule", action="store_false")
     ap.add_argument("--out", default="stripe_seed_out", help="folder for the ground-truth json files")
     ap.add_argument("--dry-run", action="store_true", help="print the plan and the calls; create nothing")
-    ap.add_argument("--report", action="store_true", help="request the report via the Reporting API (or print Dashboard steps)")
+    ap.add_argument("--report", action="store_true", help="run the itemized payout report via the Reporting API, wait, download it to --out (or print Dashboard steps)")
+    ap.add_argument("--fetch", metavar="RUN_ID", help="download an existing report run (frr_...) instead of creating one")
     ap.add_argument("--yes", action="store_true", help="skip the confirmation prompt")
     a = ap.parse_args(argv)
 
@@ -258,9 +310,8 @@ def main(argv=None) -> int:
     if not key:
         sys.exit("Set STRIPE_SECRET_KEY to your Stripe TEST secret key (sk_test_...).")
     s = Stripe(key, dry_run=a.dry_run)
-    if a.report:
-        report(s)
-        return 0
+    if a.report or a.fetch:
+        return 0 if report(s, Path(a.out), a.label, run_id=a.fetch) or a.dry_run else 2
     try:
         preflight(s, a.fix_schedule)
     except StripeError as e:

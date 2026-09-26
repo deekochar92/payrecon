@@ -79,10 +79,11 @@ What the bundle contains: canonical records only. Every reference (order ids, PS
 export STRIPE_SECRET_KEY=sk_test_...     # test key only; live keys are refused
 python scripts/stripe_seed.py --dry-run  # show what would be created
 python scripts/stripe_seed.py            # once a day for three days (days count in Europe/Amsterdam): ~10 payments (some GBP), refunds, one dispute
-python scripts/stripe_seed.py --report   # then: Reporting API if allowed in test mode, else Dashboard steps
+python scripts/stripe_seed.py --report   # a few days after day 3: runs the itemized payout report, waits, downloads it
+python scripts/stripe_seed.py --fetch frr_...   # download an earlier report run
 ```
 
-No terminal needed: add the test key as repository secret `STRIPE_TEST_MODE` and use Actions > "stripe seed" > Run workflow (mode `dry-run`, then `seed` once a day for three days, then `report`); seed runs commit their json to the branch.
+No terminal needed: add the test key as repository secret `STRIPE_TEST_MODE` and use Actions > "stripe seed" > Run workflow (mode `dry-run`, then `seed` once a day for three days, then `report` once the payouts have left, about three business days after day 3); seed and report runs commit their json and csv to the branch. The Reporting API works in the sandbox (verified 2026-09-26).
 
 Each run writes `stripe_seed_out/stripe_seed_<date>.json` with the order ids and Stripe ids; keep it next to the downloaded itemized payout reconciliation CSV, they become the fixture and its ground truth.
 
