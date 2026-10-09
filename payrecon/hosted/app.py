@@ -18,6 +18,7 @@ import tempfile
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
@@ -283,8 +284,11 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
         Also the response headers a hosting proxy does not add for us."""
         if request.method == "POST":
             origin = request.headers.get("origin") or request.headers.get("referer") or ""
-            host = request.headers.get("x-forwarded-host") or request.headers.get("host") or ""
-            if origin and host and host not in origin:
+            origin_host = (urlsplit(origin).hostname or "").lower() if origin else ""
+            ours = {h.split(":")[0].lower() for h in (request.headers.get("x-forwarded-host", ""),
+                                                      request.headers.get("host", ""),
+                                                      os.environ.get("PAYRECON_PUBLIC_HOST", "")) if h}
+            if origin_host and ours and origin_host not in ours:
                 return Response("cross-site request refused", status_code=403)
         resp = await call_next(request)
         resp.headers["X-Content-Type-Options"] = "nosniff"

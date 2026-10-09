@@ -153,6 +153,13 @@ def test_audit_log_and_csrf(app):
     assert [e["action"] for e in entries][:2] == ["run_created", "signup"] and entries[0]["who"] == "a@acme.test"
     r = a.post("/runs/synthetic", data={"seed": "3"}, headers={"origin": "https://evil.example"}, follow_redirects=False)
     assert r.status_code == 403
+    # behind a proxy the Host header carries an internal port (Render: host:10000); the origin has none
+    r = a.post("/runs/synthetic", data={"seed": "3"}, follow_redirects=False,
+               headers={"origin": "https://app.example.com", "host": "app.example.com:10000"})
+    assert r.status_code == 303
+    r = a.post("/runs/synthetic", data={"seed": "3"}, follow_redirects=False,
+               headers={"origin": "https://app.example.com", "host": "10.0.0.5:10000", "x-forwarded-host": "app.example.com"})
+    assert r.status_code == 303
 
 
 def test_wrong_secret_cannot_read_tenant_data(tmp_path):
