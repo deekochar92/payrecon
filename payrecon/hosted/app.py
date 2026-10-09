@@ -1,0 +1,518 @@
+"""The hosted app (roadmap 6.1): one tenant per company, users with sessions, runs stored encrypted.
+
+    PAYRECON_SECRET=... DATABASE_URL=postgres://... python -m payrecon serve --hosted
+    (development: DATABASE_URL defaults to sqlite:///payrecon_hosted.db)
+
+A run's inputs are decrypted into a temporary folder only for the duration of one engine call, the engine
+runs, the outputs are encrypted back into the database, the folder is deleted. Downloads are regenerated the
+same way, so the deterministic engine is the only source of every number shown or exported.
+"""
+from __future__ import annotations
+
+import calendar
+import json
+import os
+import re
+import secrets
+import tempfile
+from datetime import date, datetime, timezone
+from decimal import Decimal
+from pathlib import Path
+
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from sqlalchemy import delete, desc, insert, select, update
+from sqlalchemy.exc import IntegrityError
+
+from ..config import Config
+from ..detect import KINDS, detect
+from ..engine import reconcile
+from ..export import write_xlsx
+from ..load import load_files
+from ..models import BREAK_LABELS
+from ..report import ORDER, REPORT_CSS, render_html, render_proof, to_json, write_entries
+from ..review import CLASS_CHOICES, apply_decision, summary
+from ..synth import generate
+from ..web.app import TEMPLATES
+from . import auth
+from .crypto import Keyring, decrypt, encrypt
+from .db import audit, blobs, connectors, connect, decisions, runs, tenants, users
+
+SAFE_NAME = re.compile(r"[^A-Za-z0-9._-]+")
+COOKIE = "payrecon_session"
+MAX_UPLOAD = 25 * 1024 * 1024
+STATIC_DOWNLOADS = ("report.html", "journal_entries.csv", "breaks.json", "breaks.xlsx")
+REVIEWED_DOWNLOADS = ("reviewed.xlsx", "journal_entries_reviewed.csv", "journal_entries_confirmed.csv")
+
+
+def _period(s: str) -> tuple[date, date]:
+    y, m = map(int, s.split("-"))
+    return date(y, m, 1), date(y, m, calendar.monthrange(y, m)[1])
+
+
+def _last_month() -> str:
+    t = date.today().replace(day=1)
+    prev = (t.replace(year=t.year - 1, month=12) if t.month == 1 else t.replace(month=t.month - 1))
+    return f"{prev:%Y-%m}"
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class Store:
+    """All database access, tenant-scoped. Every method takes the tenant explicitly: there is no global."""
+
+    def __init__(self, database_url: str, secret: str):
+        self.engine = connect(database_url)
+        self.keys = Keyring(secret)
+
+    # ---- tenants and users
+    def signup(self, company: str, email: str, password: str):
+        with self.engine.begin() as c:
+            tid = c.execute(insert(tenants).values(name=company.strip()[:200], created_at=_now(),
+                                                   data_key=self.keys.new_tenant_key(), config_json="{}")).inserted_primary_key[0]
+            try:
+                uid = c.execute(insert(users).values(tenant_id=tid, email=email, password_hash=auth.hash_password(password),
+                                                     role="owner", created_at=_now())).inserted_primary_key[0]
+            except IntegrityError:
+                raise ValueError("an account with this email already exists")
+            self._audit(c, tid, uid, "signup", {"company": company})
+            return auth.new_session(c, uid)
+
+    def login(self, email: str, password: str) -> str | None:
+        with self.engine.begin() as c:
+            u = c.execute(select(users).where(users.c.email == email)).first()
+            if not u or not auth.verify_password(password, u.password_hash):
+                if u:
+                    self._audit(c, u.tenant_id, u.id, "login_failed", {}, ok=False)
+                return None
+            self._audit(c, u.tenant_id, u.id, "login", {})
+            return auth.new_session(c, u.id)
+
+    def logout(self, token: str, user) -> None:
+        with self.engine.begin() as c:
+            auth.end_session(c, token)
+            self._audit(c, user.tenant_id, user.id, "logout", {})
+
+    def user(self, token: str | None):
+        with self.engine.begin() as c:
+            return auth.user_for_token(c, token)
+
+    def tenant(self, tenant_id: int):
+        with self.engine.begin() as c:
+            return c.execute(select(tenants).where(tenants.c.id == tenant_id)).first()
+
+    def config(self, tenant_id: int) -> Config:
+        return Config.from_dict(json.loads(self.tenant(tenant_id).config_json))
+
+    def save_config(self, tenant_id: int, user_id: int, data: dict) -> None:
+        with self.engine.begin() as c:
+            c.execute(update(tenants).where(tenants.c.id == tenant_id).values(config_json=json.dumps(data)))
+            self._audit(c, tenant_id, user_id, "config_saved", {"keys": sorted(data)})
+
+    # ---- audit
+    def _audit(self, c, tenant_id: int, user_id: int | None, action: str, details: dict, ok: bool = True) -> None:
+        c.execute(insert(audit).values(tenant_id=tenant_id, user_id=user_id, at=_now(), action=action,
+                                       details_json=json.dumps(details, default=str), ok=ok))
+
+    def log(self, tenant_id: int, user_id: int | None, action: str, details: dict, ok: bool = True) -> None:
+        with self.engine.begin() as c:
+            self._audit(c, tenant_id, user_id, action, details, ok)
+
+    def audit_entries(self, tenant_id: int, limit: int = 200) -> list[dict]:
+        with self.engine.begin() as c:
+            rows = c.execute(select(audit, users.c.email).join(users, users.c.id == audit.c.user_id, isouter=True)
+                             .where(audit.c.tenant_id == tenant_id).order_by(desc(audit.c.id)).limit(limit)).all()
+        return [{"at": r.at, "who": r.email or "", "action": r.action, "details": json.loads(r.details_json), "ok": r.ok}
+                for r in rows]
+
+    # ---- blobs
+    def _fernet(self, tenant_id: int):
+        return self.keys.tenant(self.tenant(tenant_id).data_key)
+
+    def put_blob(self, c, tenant_id: int, run_id: str, name: str, kind: str, data: bytes, f=None) -> None:
+        f = f or self._fernet(tenant_id)
+        c.execute(insert(blobs).values(tenant_id=tenant_id, run_id=run_id, name=name, kind=kind, size=len(data),
+                                       ciphertext=encrypt(f, data)))
+
+    def get_blob(self, tenant_id: int, run_id: str, name: str) -> bytes | None:
+        with self.engine.begin() as c:
+            row = c.execute(select(blobs.c.ciphertext).where(blobs.c.tenant_id == tenant_id, blobs.c.run_id == run_id,
+                                                              blobs.c.name == name)).first()
+        return decrypt(self._fernet(tenant_id), row.ciphertext) if row else None
+
+    def inputs(self, tenant_id: int, run_id: str) -> list[tuple[str, bytes]]:
+        f = self._fernet(tenant_id)
+        with self.engine.begin() as c:
+            rows = c.execute(select(blobs.c.name, blobs.c.ciphertext).where(blobs.c.tenant_id == tenant_id,
+                                                                            blobs.c.run_id == run_id,
+                                                                            blobs.c.kind == "input")
+                             .order_by(blobs.c.id)).all()
+        return [(r.name, decrypt(f, r.ciphertext)) for r in rows]
+
+    # ---- runs
+    def create_run(self, tenant_id: int, user_id: int, period: str, as_of: str, files: list[tuple[str, bytes]],
+                   extra_meta: dict | None = None) -> dict:
+        """Reconcile uploaded files for a tenant and store inputs, outputs and metadata. Raises ValueError
+        with the detection table when the files cannot be loaded."""
+        cfg = self.config(tenant_id)
+        run_id = f"{date.today():%Y%m%d}-{secrets.token_hex(3)}"
+        with tempfile.TemporaryDirectory() as d:
+            paths = []
+            for name, data in files:
+                p = Path(d) / name
+                p.write_bytes(data)
+                paths.append(p)
+            ds, dets = load_files(paths, cfg)
+            start, end = _period(period)
+            res = reconcile(ds, start, end, date.fromisoformat(as_of), cfg)
+        meta = {"id": run_id, "period": period, "as_of": as_of, "config": "tenant",
+                "created": date.today().isoformat(),
+                "files": [{"name": Path(p).name, "kind": d.kind, "label": d.label, "evidence": d.evidence}
+                          for p, d in dets.items()],
+                "stats": res.stats, "config_snapshot": cfg.to_dict(), **(extra_meta or {})}
+        f = self._fernet(tenant_id)
+        with self.engine.begin() as c:
+            c.execute(insert(runs).values(id=run_id, tenant_id=tenant_id, period=period, as_of=as_of,
+                                          created_at=_now(), created_by=user_id, meta_json=json.dumps(meta, default=str)))
+            for name, data in files:
+                self.put_blob(c, tenant_id, run_id, name, "input", data, f)
+            self.put_blob(c, tenant_id, run_id, "breaks.json", "output",
+                          json.dumps(to_json(res), indent=2, default=str).encode(), f)
+            self.put_blob(c, tenant_id, run_id, "proof.html", "output", render_proof(res).encode(), f)
+            self._audit(c, tenant_id, user_id, "run_created",
+                        {"run": run_id, "period": period, "files": [x["kind"] for x in meta["files"]], "stats": res.stats})
+        return meta
+
+    def run_meta(self, tenant_id: int, run_id: str) -> dict:
+        with self.engine.begin() as c:
+            row = c.execute(select(runs.c.meta_json).where(runs.c.tenant_id == tenant_id, runs.c.id == run_id)).first()
+        if not row:
+            raise HTTPException(404, "no such run")
+        return json.loads(row.meta_json)
+
+    def list_runs(self, tenant_id: int, limit: int = 50) -> list[dict]:
+        with self.engine.begin() as c:
+            rows = c.execute(select(runs.c.meta_json).where(runs.c.tenant_id == tenant_id)
+                             .order_by(desc(runs.c.created_at), desc(runs.c.id)).limit(limit)).all()
+        return [json.loads(r.meta_json) for r in rows]
+
+    def result_of(self, tenant_id: int, run_id: str):
+        """Re-run the deterministic engine from the stored inputs."""
+        meta = self.run_meta(tenant_id, run_id)
+        cfg = Config.from_dict(meta.get("config_snapshot") or {})
+        with tempfile.TemporaryDirectory() as d:
+            paths = []
+            for name, data in self.inputs(tenant_id, run_id):
+                p = Path(d) / name
+                p.write_bytes(data)
+                paths.append(p)
+            ds, _ = load_files(paths, cfg)
+        start, end = _period(meta["period"])
+        return reconcile(ds, start, end, date.fromisoformat(meta["as_of"]), cfg), cfg
+
+    # ---- decisions
+    def decisions(self, run_id: str) -> dict:
+        with self.engine.begin() as c:
+            rows = c.execute(select(decisions.c.break_id, decisions.c.data_json).where(decisions.c.run_id == run_id)).all()
+        return {r.break_id: json.loads(r.data_json) for r in rows}
+
+    def decide(self, tenant_id: int, user_id: int, run_id: str, break_id: str, action: str, new_class: str,
+               comment: str, valid_ids: set[str]) -> dict:
+        current = self.decisions(run_id)
+        d = apply_decision(current, break_id, action, new_class, comment, valid_ids)
+        with self.engine.begin() as c:
+            c.execute(delete(decisions).where(decisions.c.run_id == run_id, decisions.c.break_id == break_id))
+            c.execute(insert(decisions).values(run_id=run_id, break_id=break_id, data_json=json.dumps(d),
+                                               updated_at=_now(), updated_by=user_id))
+            self._audit(c, tenant_id, user_id, "decision", {"run": run_id, "break": break_id, "action": action,
+                                                            "new_class": new_class or None, "comment": bool(comment.strip())})
+        return d
+
+    # ---- connectors
+    def set_connector(self, tenant_id: int, user_id: int, psp: str, secret: str | None, settings: dict) -> None:
+        with self.engine.begin() as c:
+            c.execute(delete(connectors).where(connectors.c.tenant_id == tenant_id, connectors.c.psp == psp))
+            if secret:
+                c.execute(insert(connectors).values(tenant_id=tenant_id, psp=psp, updated_at=_now(),
+                                                    secret=encrypt(self._fernet(tenant_id), secret.encode()),
+                                                    settings_json=json.dumps(settings)))
+            self._audit(c, tenant_id, user_id, "connector_saved" if secret else "connector_removed", {"psp": psp})
+
+    def connector(self, tenant_id: int, psp: str) -> tuple[str, dict] | None:
+        with self.engine.begin() as c:
+            row = c.execute(select(connectors).where(connectors.c.tenant_id == tenant_id, connectors.c.psp == psp)).first()
+        if not row:
+            return None
+        return decrypt(self._fernet(tenant_id), row.secret).decode(), json.loads(row.settings_json)
+
+
+def create_hosted_app(database_url: str | None = None, secret: str | None = None) -> FastAPI:
+    database_url = database_url or os.environ.get("DATABASE_URL", "sqlite:///payrecon_hosted.db")
+    secret = secret or os.environ.get("PAYRECON_SECRET") or ""
+    if not secret:
+        raise RuntimeError("PAYRECON_SECRET is not set (any long random string; it encrypts every tenant's data)")
+    store = Store(database_url, secret)
+    app = FastAPI(title="payrecon", docs_url=None, redoc_url=None)
+    app.state.store = store
+
+    # ---- helpers
+    def page(request: Request, name: str, **ctx) -> HTMLResponse:
+        return TEMPLATES.TemplateResponse(request, name, {"css": REPORT_CSS, "kinds": KINDS, "hosted": True,
+                                                          "user": getattr(request.state, "user", None), **ctx})
+
+    def set_cookie(resp: Response, request: Request, token: str | None) -> Response:
+        secure = request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
+        if token:
+            resp.set_cookie(COOKIE, token, max_age=auth.SESSION_DAYS * 86400, httponly=True, samesite="lax", secure=secure)
+        else:
+            resp.delete_cookie(COOKIE)
+        return resp
+
+    def current_user(request: Request):
+        u = store.user(request.cookies.get(COOKIE))
+        if not u:
+            raise HTTPException(303, headers={"Location": "/login"})
+        request.state.user = u
+        return u
+
+    @app.middleware("http")
+    async def same_origin_posts(request: Request, call_next):
+        """CSRF: a state-changing request must come from this site (SameSite=Lax cookie plus an Origin check)."""
+        if request.method == "POST":
+            origin = request.headers.get("origin") or request.headers.get("referer") or ""
+            host = request.headers.get("x-forwarded-host") or request.headers.get("host") or ""
+            if origin and host and host not in origin:
+                return Response("cross-site request refused", status_code=403)
+        return await call_next(request)
+
+    def review_context(tenant_id: int, run_id: str) -> dict:
+        meta = store.run_meta(tenant_id, run_id)
+        breaks = json.loads(store.get_blob(tenant_id, run_id, "breaks.json"))["breaks"]
+        decs = store.decisions(run_id)
+        order = [c.value for c in ORDER]
+        groups = [{"cls": cls, "label": BREAK_LABELS[ORDER[order.index(cls)]], "breaks": bs,
+                   "total": sum(Decimal(b["amount"]) for b in bs)}
+                  for cls in order if (bs := [b for b in breaks if b["class"] == cls])]
+        return {"run": meta, "proof": store.get_blob(tenant_id, run_id, "proof.html").decode(), "groups": groups,
+                "decisions": decs, "summary": summary(breaks, decs), "classes": CLASS_CHOICES,
+                "labels": {c.value: BREAK_LABELS[c] for c in ORDER}}
+
+    def dashboard(request: Request, user, **ctx) -> HTMLResponse:
+        return page(request, "hosted_index.html", period=_last_month(), as_of=date.today().isoformat(),
+                    runs=store.list_runs(user.tenant_id), tenant=store.tenant(user.tenant_id),
+                    stripe=store.connector(user.tenant_id, "stripe") is not None, **ctx)
+
+    # ---- public pages
+    @app.get("/", response_class=HTMLResponse)
+    def index(request: Request):
+        u = store.user(request.cookies.get(COOKIE))
+        if not u:
+            return page(request, "landing.html")
+        request.state.user = u
+        return dashboard(request, u)
+
+    @app.get("/signup", response_class=HTMLResponse)
+    def signup_form(request: Request):
+        return page(request, "signup.html")
+
+    @app.post("/signup")
+    def signup(request: Request, company: str = Form(...), email: str = Form(...), password: str = Form(...)):
+        email = email.strip().lower()
+        if not company.strip() or "@" not in email:
+            return page(request, "signup.html", error="Company name and a valid email are required.", company=company, email=email)
+        if msg := auth.password_ok(password):
+            return page(request, "signup.html", error=msg, company=company, email=email)
+        try:
+            token = store.signup(company, email, password)
+        except ValueError as e:
+            return page(request, "signup.html", error=str(e), company=company, email=email)
+        return set_cookie(RedirectResponse("/", status_code=303), request, token)
+
+    @app.get("/login", response_class=HTMLResponse)
+    def login_form(request: Request):
+        return page(request, "login.html")
+
+    @app.post("/login")
+    def login(request: Request, email: str = Form(...), password: str = Form(...)):
+        token = store.login(email.strip().lower(), password)
+        if not token:
+            return page(request, "login.html", error="Email or password is wrong.", email=email)
+        return set_cookie(RedirectResponse("/", status_code=303), request, token)
+
+    @app.post("/logout")
+    def logout(request: Request):
+        u = store.user(request.cookies.get(COOKIE))
+        if u:
+            store.logout(request.cookies.get(COOKIE), u)
+        return set_cookie(RedirectResponse("/", status_code=303), request, None)
+
+    # ---- runs
+    @app.post("/runs")
+    async def create_run(request: Request, period: str = Form(...), as_of: str = Form(...),
+                         files: list[UploadFile] = File(default=[]), stripe_fetch: str = Form("")):
+        u = current_user(request)
+        if not re.fullmatch(r"\d{4}-\d{2}", period):
+            return dashboard(request, u, error="Period must be YYYY-MM.")
+        saved: list[tuple[str, bytes]] = []
+        for f in files:
+            if not f.filename:
+                continue
+            data = await f.read()
+            if len(data) > MAX_UPLOAD:
+                return dashboard(request, u, error=f"{f.filename} is larger than 25 MB.")
+            saved.append((SAFE_NAME.sub("_", Path(f.filename).name) or "file", data))
+        if stripe_fetch:
+            conn = store.connector(u.tenant_id, "stripe")
+            if not conn:
+                return dashboard(request, u, error="No Stripe connection: add a restricted key under Settings first.")
+            from .stripe import fetch_report
+            try:
+                start, end = _period(period)
+                saved.append((f"stripe_{period}.csv", fetch_report(conn[0], start, date.fromisoformat(as_of))))
+                store.log(u.tenant_id, u.id, "stripe_report_fetched", {"period": period})
+            except Exception as e:   # noqa: BLE001 - shown to the user, logged
+                store.log(u.tenant_id, u.id, "stripe_report_failed", {"period": period, "error": str(e)}, ok=False)
+                return dashboard(request, u, error=f"Stripe report failed: {e}")
+        if not saved:
+            return dashboard(request, u, error="Choose at least one file.")
+        try:
+            meta = store.create_run(u.tenant_id, u.id, period, as_of, saved)
+        except ValueError as e:
+            with tempfile.TemporaryDirectory() as d:
+                dets = []
+                for name, data in saved:
+                    p = Path(d) / name
+                    p.write_bytes(data)
+                    dets.append({"name": name, "det": detect(p)})
+            store.log(u.tenant_id, u.id, "run_failed", {"period": period, "error": str(e)}, ok=False)
+            return dashboard(request, u, error=str(e), detections=dets)
+        return RedirectResponse(f"/runs/{meta['id']}", status_code=303)
+
+    @app.post("/runs/synthetic")
+    def synthetic_run(request: Request, seed: int = Form(3)):
+        u = current_user(request)
+        with tempfile.TemporaryDirectory() as d:
+            truth = generate(seed, d)
+            files = [(p.name, p.read_bytes()) for p in sorted(Path(d).iterdir())
+                     if p.name not in ("ground_truth.json", "exact_transactionlines.json", "exact_transactions.csv")]
+        meta = store.create_run(u.tenant_id, u.id, truth["period_start"][:7], truth["as_of"], files,
+                                {"synthetic_seed": seed})
+        return RedirectResponse(f"/runs/{meta['id']}", status_code=303)
+
+    @app.get("/runs/{run_id}", response_class=HTMLResponse)
+    def show_run(request: Request, run_id: str):
+        u = current_user(request)
+        return page(request, "run.html", **review_context(u.tenant_id, run_id))
+
+    @app.post("/runs/{run_id}/decide")
+    def decide_break(request: Request, run_id: str, break_id: str = Form(...), action: str = Form(...),
+                     new_class: str = Form(""), comment: str = Form("")):
+        u = current_user(request)
+        valid = {b["id"] for b in json.loads(store.get_blob(u.tenant_id, run_id, "breaks.json") or b'{"breaks":[]}')["breaks"]}
+        if not valid:
+            raise HTTPException(404, "no such run")
+        try:
+            store.decide(u.tenant_id, u.id, run_id, break_id, action, new_class, comment, valid)
+        except ValueError as e:
+            return page(request, "run.html", **review_context(u.tenant_id, run_id), error=str(e))
+        return RedirectResponse(f"/runs/{run_id}#review", status_code=303)
+
+    @app.get("/runs/{run_id}/{name}")
+    def download(request: Request, run_id: str, name: str):
+        u = current_user(request)
+        if name not in STATIC_DOWNLOADS + REVIEWED_DOWNLOADS:
+            raise HTTPException(404)
+        meta = store.run_meta(u.tenant_id, run_id)
+        if name == "breaks.json":
+            body, media = store.get_blob(u.tenant_id, run_id, name), "application/json"
+        else:
+            res, cfg = store.result_of(u.tenant_id, run_id)
+            decs = store.decisions(run_id) if name in REVIEWED_DOWNLOADS else None
+            if name == "report.html":
+                body, media = render_html(res).encode(), "text/html"
+            elif name.endswith(".xlsx"):
+                with tempfile.NamedTemporaryFile(suffix=".xlsx") as f:
+                    write_xlsx(res, f.name, decs, cfg)
+                    body = Path(f.name).read_bytes()
+                media = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            else:
+                with tempfile.NamedTemporaryFile(suffix=".csv") as f:
+                    write_entries(res, Path(f.name), cfg, decs, confirmed_only=name.startswith("journal_entries_confirmed"))
+                    body = Path(f.name).read_bytes()
+                media = "text/csv"
+        store.log(u.tenant_id, u.id, "download", {"run": run_id, "name": name})
+        return Response(body, media_type=media, headers={"Content-Disposition": f'attachment; filename="{meta["id"]}-{name}"'})
+
+    # ---- settings
+    ACCOUNT_KEYS = ("receivables", "psp_fees", "bank_charges", "chargeback_losses", "sales_returns", "fx_result",
+                    "suspense", "psp_reserve")
+
+    def settings_page(request: Request, u, **ctx) -> HTMLResponse:
+        cfg = store.config(u.tenant_id)
+        return page(request, "settings.html", cfg=cfg, account_keys=ACCOUNT_KEYS, tenant=store.tenant(u.tenant_id),
+                    stripe=store.connector(u.tenant_id, "stripe"), **ctx)
+
+    @app.get("/settings", response_class=HTMLResponse)
+    def settings_form(request: Request):
+        return settings_page(request, current_user(request))
+
+    @app.post("/settings")
+    async def settings_save(request: Request):
+        u = current_user(request)
+        form = await request.form()
+        g = lambda k, default="": (form.get(k) or default).strip()  # noqa: E731
+        base = Config()          # a blank field keeps the default: the engine needs every account
+        try:
+            data = {
+                "clearing_accounts": {p: g(f"clearing_{p}") or base.clearing_accounts[p] for p in ("stripe", "mollie", "adyen")},
+                "bank_account": g("bank_account", "1100"),
+                "accounts": {k: g(f"account_{k}") or base.accounts[k] for k in ACCOUNT_KEYS},
+                "counterparty_aliases": {p: [a.strip().upper() for a in g(f"alias_{p}", p.upper()).split(",") if a.strip()]
+                                         for p in ("stripe", "mollie", "adyen")},
+                "reference_pattern": g("reference_pattern") or None,
+                "memorial_journal": g("memorial_journal", "90"),
+                "csv_decimal_separator": g("csv_decimal_separator", ","),
+                "csv_header_row": bool(form.get("csv_header_row")),
+                "payout_arrival_window_days": int(g("payout_arrival_window_days", "5")),
+                "missing_after_business_days": int(g("missing_after_business_days", "3")),
+                "tolerance": str(Decimal(g("tolerance", "0.01"))),
+            }
+            if data["reference_pattern"]:
+                re.compile(data["reference_pattern"])
+        except (ValueError, ArithmeticError, re.error) as e:
+            return settings_page(request, u, error=f"Settings not saved: {e}")
+        acc, cl = data["accounts"], data["clearing_accounts"]
+        data["offset_categories"] = {k: v for k, v in (
+            (acc.get("receivables"), "sale_or_refund"), (acc.get("psp_fees"), "fee"),
+            (acc.get("chargeback_losses"), "chargeback"), (data["bank_account"], "payout"),
+            (acc.get("fx_result"), "fx")) if k}
+        if len(set(cl.values())) != len(cl):
+            return settings_page(request, u, error="Each PSP needs its own clearing account.")
+        store.save_config(u.tenant_id, u.id, data)
+        return settings_page(request, u, saved=True)
+
+    @app.post("/settings/stripe")
+    def settings_stripe(request: Request, stripe_key: str = Form(""), remove: str = Form("")):
+        u = current_user(request)
+        key = stripe_key.strip()
+        if remove:
+            store.set_connector(u.tenant_id, u.id, "stripe", None, {})
+            return settings_page(request, u, saved=True)
+        if not re.fullmatch(r"(sk|rk)_(live|test)_[A-Za-z0-9]+", key):
+            return settings_page(request, u, error="That is not a Stripe secret or restricted key.")
+        from .stripe import check_key
+        try:
+            info = check_key(key)
+        except Exception as e:  # noqa: BLE001
+            return settings_page(request, u, error=f"Stripe refused the key: {e}")
+        store.set_connector(u.tenant_id, u.id, "stripe", key, info)
+        return settings_page(request, u, saved=True)
+
+    @app.get("/audit", response_class=HTMLResponse)
+    def audit_page(request: Request):
+        u = current_user(request)
+        return page(request, "audit.html", entries=store.audit_entries(u.tenant_id))
+
+    return app

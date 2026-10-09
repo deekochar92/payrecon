@@ -13,6 +13,7 @@ payrecon reconciles PSP payouts (Stripe, Mollie, Adyen) against the bank stateme
 | Local run (`payrecon serve` or the command line) | The engine, on the customer's machine | The customer's disk only | A run folder (`payrecon_runs/<id>/`) with the inputs, the report, the proposed entries and the review decisions, next to where the command was run |
 | Anonymised bundle (`payrecon anonymise`) | The anonymiser, on the customer's machine | The bundle goes wherever the customer sends it | The salt file stays with the customer; the bundle holds no names, addresses, emails or raw references |
 | Hosted demo | A stateless web function | Vercel, region Frankfurt (fra1) | Nothing. There is no upload and no database; review decisions stay in the visitor's browser |
+| Hosted workspace (`app.[domain]`) | The same engine inside a multi-tenant web app | Render, Frankfurt: one container and one Postgres database | Uploaded exports, outputs, review decisions, the audit log and connector credentials, all encrypted per tenant (below) |
 
 The engine, the parsers and the command line import only the Python standard library and no network module. A test in the repository fails if a network import is ever added.
 
@@ -26,11 +27,11 @@ Without the salt, a token cannot be turned back into a reference. The salt must 
 
 - In transit: the hosted demo is served over HTTPS (TLS terminated by Vercel). Nothing else travels over a network.
 - At rest: in the local run, files sit on the customer's disk under the customer's own disk encryption and access controls. The hosted demo writes nothing at rest.
-- Later (6.1): the hosted multi-tenant version adds encrypted storage per tenant, tenant isolation and an audit log. Real customer data is not hosted before that step exists.
+- Hosted workspace: every file, output and credential is stored as an authenticated ciphertext (AES-128-CBC with HMAC-SHA256, per-record IV) under a data key that exists only for that tenant. Tenant keys are wrapped by a master secret that lives in the hosting environment, not in the database; a database copy on its own is unreadable. The engine decrypts a run's inputs into a temporary folder for one call and deletes it. Every query is scoped by tenant id; a test proves one tenant cannot read, decide on or download another's run.
 
 ## Access
 
-- Product: no accounts exist today because nothing is hosted for customers. The local run is protected by the customer's own machine login.
+- Product: the hosted workspace has accounts (email + password, scrypt-hashed, server-side sessions, 30-day expiry, same-site cookies with an origin check on every change). One workspace per company. Invitations, password reset and two-factor authentication are not built yet; until then the first user is the only user.
 - Source code and build: the GitHub repository is owned by [company]; write access is limited to [names]. Tests and a 20-month synthetic evaluation run on every push.
 - Test credentials: the Stripe test-mode key used to generate sample data is stored as a GitHub Actions secret, is never printed, and the script refuses live keys. It touches a Stripe sandbox only.
 - Hosted demo: the Vercel project is owned by [company]. It serves synthetic data only; it has no admin surface and no data to protect.
@@ -41,6 +42,7 @@ Without the salt, a token cannot be turned back into a reference. The salt must 
 - Local run: delete the run folder. There is no other copy.
 - Anonymised bundle shared with [company] for a pilot review: deleted at the end of the review or within [30] days, whichever is first, on request sooner. Confirmed in writing.
 - Hosted demo: nothing to delete; each request is discarded when the response is sent.
+- Hosted workspace: deletion of a run or a whole tenant on request (a self-service button is planned); because every record is encrypted under the tenant key, destroying that key also makes all backups of the tenant's data unreadable.
 - Later (6.1): per-tenant deletion of all stored months and audit entries, confirmed by the system.
 
 ## Sub-processors
@@ -48,6 +50,7 @@ Without the salt, a token cannot be turned back into a reference. The salt must 
 | Party | Purpose | Data involved | Region |
 | --- | --- | --- | --- |
 | Vercel Inc. | Hosts the demonstration page | Synthetic data only; visitor IP in standard access logs | EU (Frankfurt) function region; Vercel's own logging per its DPA |
+| Render Services Inc. | Hosts the workspace (container and Postgres) | Encrypted tenant data, access logs | Frankfurt region; Render's DPA |
 | GitHub (Microsoft) | Source code, tests, the Stripe seeding workflow | Code, synthetic fixtures, Stripe sandbox ids | Per GitHub's DPA |
 | Stripe | Sandbox for generating test data | No customer data | n/a |
 

@@ -56,14 +56,23 @@ class Config:
 
     @classmethod
     def load(cls, path: str | None) -> "Config":
+        return cls.from_dict(json.loads(Path(path).read_text())) if path else cls()
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "Config":
         cfg = cls()
-        if path:
-            data = json.loads(Path(path).read_text())
-            for k, v in data.items():
-                if k == "tolerance":
-                    v = Decimal(str(v))
-                setattr(cfg, k, v)
+        for k, v in data.items():
+            if not hasattr(cfg, k):
+                continue
+            if k == "tolerance":
+                v = Decimal(str(v))
+            setattr(cfg, k, v)
         return cfg
+
+    def to_dict(self) -> dict:
+        d = {k: getattr(self, k) for k in self.__dataclass_fields__}
+        d["tolerance"] = str(self.tolerance)
+        return d
 
     def psp_for_counterparty(self, name: str) -> str | None:
         up = (name or "").upper()

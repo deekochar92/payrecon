@@ -62,6 +62,17 @@ The run page is the review screen (roadmap 3.3): breaks are grouped by class and
 
 `/demo/example` is the worked example (`payrecon/example.py`): one PSP, five sales, one refund, two payouts and two planted mistakes, written out as a `dataset.json` bundle and run through the normal loader and engine. The page lists every input record, the proof, the breaks and the hand arithmetic, so a reader can confirm the reconciliation line by line; a test pins the figures.
 
+## Hosted app (roadmap 6.1, 6.2)
+
+```bash
+pip install -e .[hosted]
+PAYRECON_SECRET='a long random string' DATABASE_URL=sqlite:///payrecon_hosted.db python -m payrecon serve --hosted
+```
+
+`payrecon/hosted/` is the multi-tenant version: sign up creates a company workspace, every user belongs to one tenant, and every uploaded file, every output and every connector credential is stored in the database as a Fernet token under a data key that exists only for that tenant (wrapped by `PAYRECON_SECRET`). The engine runs on a temporary folder that is deleted after each call; downloads are regenerated from the stored inputs. Settings hold the tenant's chart of accounts (the `Config` fields) and a Stripe restricted key; with the key set, a run can pull the itemized payout reconciliation report for the period from Stripe's Reporting API instead of uploading it. Every sign-in, run, decision, download and settings change lands in the audit log.
+
+Deployment: `render.yaml` is a Render blueprint (one Docker web service plus Postgres, both in Frankfurt). In Render choose New > Blueprint, pick this repo, deploy. `PAYRECON_SECRET` is generated once by the blueprint: back it up with the database, the data cannot be read without it. The container runs `uvicorn payrecon.hosted.entry:app`; any host that runs a container with `DATABASE_URL` and `PAYRECON_SECRET` works the same.
+
 ## Private by design
 
 The engine runs on files, offline: the package imports no network module (a test enforces it), and nothing is uploaded anywhere. When a month has to leave the customer's machine (a hosted demo, a pilot review), send the anonymised bundle instead of the exports:

@@ -1,0 +1,6 @@
+.git
+tests
+stripe_seed_out
+payrecon_runs
+*.db
+__pycache__

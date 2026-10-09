@@ -49,9 +49,14 @@ Gate ⛔: 3 paid pilots (a business decision; the owner confirms).
 
 ## Phase 6: Close the loop for pilots (M2–M3)
 Gate ⛔: a pilot closes a month with the product at least one day faster than before.
+Owner decision 2026-10-09: build the product end to end ahead of the Phase 5/6 gates ("we only have a demo yet"); Mollie, pilots and the security one-pager parked until the owner has the details. Hosting delegated to Claude: Render (Frankfurt) with managed Postgres, deployed from GitHub via `render.yaml`; encrypted blobs in Postgres, no separate file storage; the container is host-agnostic.
 
 - [ ] 6.1 Hosted multi-tenant version: accounts, tenant isolation, encrypted storage, audit log
+  - [x] `payrecon/hosted/`: sign-up/login (scrypt, server-side sessions), one tenant per company, runs and blobs scoped by tenant, per-tenant Fernet data key wrapped by `PAYRECON_SECRET`, audit table, settings screen for the chart of accounts, `Dockerfile` + `render.yaml`; tests in `tests/test_hosted.py` (isolation, encryption at rest, wrong-secret refusal, CSRF origin check)
+  - [ ] owner creates the Render blueprint from the repo and backs up `PAYRECON_SECRET`; then invite a second user to a tenant (user management is still sign-up only: no invites, no password reset, no email yet)
 - [ ] 6.2 API connectors: Stripe Reporting API, Mollie Settlements API, Adyen report download
+  - [x] Stripe: restricted key stored encrypted per tenant (Settings), report pulled for the period at run time (`payrecon/hosted/stripe.py`)
+  - [ ] Mollie (needs the live settlement export first, see 1.5), Adyen report download
 - [ ] 6.3 Exact Online connection: read, then approved write-back (the owner registers the app in Exact's App Center)
 - [ ] 6.4 Rule learning from confirmed decisions, replayed on past months before going live
 - [ ] 6.5 LLM layer for unexplained items and the month-end summary, through an EU endpoint. The LLM never produces booked numbers.

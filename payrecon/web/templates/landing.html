@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}payrecon{% endblock %}
+{% block content %}
+<h1>Payout reconciliation, proven to the cent</h1>
+<p class="muted">payrecon matches Stripe, Mollie and Adyen settlements against the bank statement and the ledger's PSP clearing accounts. Every difference comes out as one of 12 classified breaks, with a plain explanation and a journal entry that imports into Exact Online.</p>
+<div class="grid">
+<div class="card" style="background:var(--card);border-radius:12px;padding:16px 18px;margin:12px 0">
+  <b>Your company's workspace</b>
+  <p class="muted">Upload the month's exports or pull the Stripe report directly, review the breaks with your team, download the Exact import file. Everything is stored encrypted under a key that exists only for your company, in the EU.</p>
+  <p><a href="/signup"><button type="button">Create an account</button></a> <a href="/login" style="margin-left:12px">Log in</a></p>
+</div>
+<div class="card" style="background:var(--card);border-radius:12px;padding:16px 18px;margin:12px 0">
+  <b>Try it without an account</b>
+  <p class="muted">The public demo runs on synthetic data: <a href="https://payrecon-ddc8.vercel.app">payrecon-ddc8.vercel.app</a>, including a worked example small enough to check by hand.</p>
+</div>
+</div>
+{% endblock %}

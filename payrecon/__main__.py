@@ -57,11 +57,13 @@ def main(argv=None) -> int:
     sv.add_argument("--port", type=int, default=8765)
     sv.add_argument("--data-dir", default="payrecon_runs")
     sv.add_argument("--demo", action="store_true", help="stateless demo: synthetic months only, no uploads, nothing stored")
+    sv.add_argument("--hosted", action="store_true",
+                    help="multi-tenant app with accounts (DATABASE_URL, PAYRECON_SECRET; pip install .[hosted])")
     a = ap.parse_args(argv)
 
     if a.cmd == "serve":
         from .web.app import serve
-        serve(a.host, a.port, a.data_dir, demo=a.demo)
+        serve(a.host, a.port, a.data_dir, demo=a.demo, hosted=a.hosted)
         return 0
 
     if a.cmd == "demo":

@@ -22,8 +22,9 @@ def load_decisions(run_dir: Path) -> dict:
     return json.loads(p.read_text()) if p.exists() else {}
 
 
-def decide(run_dir: Path, break_id: str, action: str, new_class: str = "", comment: str = "",
-           valid_ids: set[str] | None = None) -> dict:
+def apply_decision(decisions: dict, break_id: str, action: str, new_class: str = "", comment: str = "",
+                   valid_ids: set[str] | None = None) -> dict:
+    """Pure form of `decide`: validates and updates `decisions` in place, returns the break's decision."""
     if action not in ACTIONS:
         raise ValueError(f"unknown action {action!r}")
     if valid_ids is not None and break_id not in valid_ids:
@@ -33,7 +34,6 @@ def decide(run_dir: Path, break_id: str, action: str, new_class: str = "", comme
             raise ValueError("choose a class to change to")
         if new_class == break_id.split(":")[1]:
             raise ValueError("that is already the break's class; confirm it instead")
-    decisions = load_decisions(run_dir)
     d = decisions.get(break_id, {"status": "open", "new_class": None, "comments": []})
     status = ACTIONS[action]
     if status:
@@ -43,6 +43,13 @@ def decide(run_dir: Path, break_id: str, action: str, new_class: str = "", comme
         d["comments"].append({"text": comment.strip()[:2000], "at": datetime.now(timezone.utc).isoformat(timespec="seconds")})
     d["updated"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
     decisions[break_id] = d
+    return d
+
+
+def decide(run_dir: Path, break_id: str, action: str, new_class: str = "", comment: str = "",
+           valid_ids: set[str] | None = None) -> dict:
+    decisions = load_decisions(run_dir)
+    d = apply_decision(decisions, break_id, action, new_class, comment, valid_ids)
     (run_dir / "decisions.json").write_text(json.dumps(decisions, indent=2))
     return d
 

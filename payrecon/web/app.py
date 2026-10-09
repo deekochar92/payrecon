@@ -188,9 +188,17 @@ def create_app(data_dir: str | Path = "payrecon_runs", configs_dir: str | Path =
     return app
 
 
-def serve(host: str = "127.0.0.1", port: int = 8765, data_dir: str = "payrecon_runs", demo: bool = False) -> None:
+def serve(host: str = "127.0.0.1", port: int = 8765, data_dir: str = "payrecon_runs", demo: bool = False,
+          hosted: bool = False) -> None:
     import uvicorn
-    if demo:
+    if hosted:
+        import os
+        from ..hosted.app import create_hosted_app
+        if not os.environ.get("PAYRECON_SECRET"):
+            os.environ["PAYRECON_SECRET"] = "dev-only-secret-change-me-0123456789"
+            print("PAYRECON_SECRET not set: using a development secret. Never do this with real data.")
+        uvicorn.run(create_hosted_app(), host=host, port=port, proxy_headers=True)
+    elif demo:
         from .demo import create_demo_app
         uvicorn.run(create_demo_app(), host=host, port=port)
     else:

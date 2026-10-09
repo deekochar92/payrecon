@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}payrecon · sign up{% endblock %}
+{% block content %}
+<h1>Create your company's workspace</h1>
+{% if error %}<div class="error">{{ error }}</div>{% endif %}
+<form class="card" method="post" action="/signup" style="max-width:420px">
+  <label for="company">Company</label><input id="company" name="company" value="{{ company or '' }}" required>
+  <label for="email">Your email</label><input id="email" type="email" name="email" value="{{ email or '' }}" required>
+  <label for="password">Password (10+ characters)</label><input id="password" type="password" name="password" minlength="10" required>
+  <button type="submit">Create account</button>
+  <p class="muted">Already have one? <a href="/login">Log in</a>.</p>
+</form>
+{% endblock %}

@@ -1,0 +1,107 @@
+"""Schema and connection. Postgres in production (DATABASE_URL), SQLite for development and tests.
+
+Everything a tenant uploads or produces is a row in `blobs`, encrypted under the tenant's key (crypto.py).
+Nothing is written to the local disk except a temporary folder for the duration of one engine call.
+"""
+from __future__ import annotations
+
+from sqlalchemy import (Boolean, Column, DateTime, ForeignKey, Integer, LargeBinary, MetaData, String, Table,
+                        Text, create_engine)
+from sqlalchemy.engine import Engine
+from sqlalchemy.pool import StaticPool
+
+metadata = MetaData()
+
+tenants = Table(
+    "tenants", metadata,
+    Column("id", Integer, primary_key=True),
+    Column("name", String(200), nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("data_key", LargeBinary, nullable=False),          # wrapped by the master secret
+    Column("config_json", Text, nullable=False, default="{}"),  # tenant chart-of-accounts mapping
+)
+
+users = Table(
+    "users", metadata,
+    Column("id", Integer, primary_key=True),
+    Column("tenant_id", Integer, ForeignKey("tenants.id"), nullable=False, index=True),
+    Column("email", String(320), nullable=False, unique=True),
+    Column("password_hash", String(400), nullable=False),
+    Column("role", String(20), nullable=False, default="owner"),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+)
+
+sessions = Table(
+    "sessions", metadata,
+    Column("token", String(64), primary_key=True),
+    Column("user_id", Integer, ForeignKey("users.id"), nullable=False, index=True),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("expires_at", DateTime(timezone=True), nullable=False),
+)
+
+runs = Table(
+    "runs", metadata,
+    Column("id", String(40), primary_key=True),
+    Column("tenant_id", Integer, ForeignKey("tenants.id"), nullable=False, index=True),
+    Column("period", String(7), nullable=False),
+    Column("as_of", String(10), nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("created_by", Integer, ForeignKey("users.id"), nullable=False),
+    Column("meta_json", Text, nullable=False),               # files, detections, stats, config snapshot
+)
+
+blobs = Table(
+    "blobs", metadata,
+    Column("id", Integer, primary_key=True),
+    Column("tenant_id", Integer, ForeignKey("tenants.id"), nullable=False, index=True),
+    Column("run_id", String(40), ForeignKey("runs.id"), nullable=False, index=True),
+    Column("name", String(200), nullable=False),
+    Column("kind", String(10), nullable=False),              # input | output
+    Column("size", Integer, nullable=False),
+    Column("ciphertext", LargeBinary, nullable=False),
+)
+
+decisions = Table(
+    "decisions", metadata,
+    Column("run_id", String(40), ForeignKey("runs.id"), primary_key=True),
+    Column("break_id", String(300), primary_key=True),
+    Column("data_json", Text, nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+    Column("updated_by", Integer, ForeignKey("users.id"), nullable=False),
+)
+
+connectors = Table(
+    "connectors", metadata,
+    Column("tenant_id", Integer, ForeignKey("tenants.id"), primary_key=True),
+    Column("psp", String(20), primary_key=True),
+    Column("secret", LargeBinary, nullable=False),            # encrypted under the tenant key
+    Column("settings_json", Text, nullable=False, default="{}"),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+)
+
+audit = Table(
+    "audit", metadata,
+    Column("id", Integer, primary_key=True),
+    Column("tenant_id", Integer, ForeignKey("tenants.id"), nullable=False, index=True),
+    Column("user_id", Integer, ForeignKey("users.id"), nullable=True),
+    Column("at", DateTime(timezone=True), nullable=False),
+    Column("action", String(60), nullable=False),
+    Column("details_json", Text, nullable=False, default="{}"),
+    Column("ok", Boolean, nullable=False, default=True),
+)
+
+
+def connect(url: str) -> Engine:
+    if url.startswith("postgres://"):                         # Render/Heroku style URL
+        url = "postgresql+psycopg://" + url[len("postgres://"):]
+    elif url.startswith("postgresql://"):
+        url = "postgresql+psycopg://" + url[len("postgresql://"):]
+    if url.startswith("sqlite"):
+        kw = {"connect_args": {"check_same_thread": False}}
+        if url.endswith(":memory:") or url == "sqlite://":
+            kw["poolclass"] = StaticPool
+        engine = create_engine(url, **kw)
+    else:
+        engine = create_engine(url, pool_pre_ping=True)
+    metadata.create_all(engine)
+    return engine

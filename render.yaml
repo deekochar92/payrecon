@@ -1,0 +1,23 @@
+# Render blueprint (roadmap 6.1): one web service + one Postgres, both in Frankfurt.
+# In Render: New > Blueprint > pick this repo. PAYRECON_SECRET is generated once and must be backed up:
+# it encrypts every tenant's data, and the database is useless without it.
+services:
+  - type: web
+    name: payrecon
+    runtime: docker
+    region: frankfurt
+    plan: starter
+    autoDeploy: true
+    healthCheckPath: /login
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: payrecon-db
+          property: connectionString
+      - key: PAYRECON_SECRET
+        generateValue: true
+databases:
+  - name: payrecon-db
+    region: frankfurt
+    plan: basic-256mb
+    postgresMajorVersion: "16"

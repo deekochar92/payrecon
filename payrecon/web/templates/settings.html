@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}payrecon · settings{% endblock %}
+{% block content %}
+<h1>Settings · {{ tenant.name }}</h1>
+{% if error %}<div class="error">{{ error }}</div>{% endif %}
+{% if saved %}<p class="ok">Saved.</p>{% endif %}
+
+<h2>Chart of accounts</h2>
+<p class="muted">The ledger accounts the engine reads from and proposes entries to. These are the defaults of a Dutch chart; change them to match your administration. Applies to runs created after saving.</p>
+<form class="card" method="post" action="/settings">
+  <div class="row">
+    <div><label>Stripe clearing account</label><input name="clearing_stripe" value="{{ cfg.clearing_accounts.get('stripe','') }}"></div>
+    <div><label>Mollie clearing account</label><input name="clearing_mollie" value="{{ cfg.clearing_accounts.get('mollie','') }}"></div>
+    <div><label>Adyen clearing account</label><input name="clearing_adyen" value="{{ cfg.clearing_accounts.get('adyen','') }}"></div>
+    <div><label>Bank account</label><input name="bank_account" value="{{ cfg.bank_account }}"></div>
+  </div>
+  <div class="row">
+    {% for k in account_keys %}<div><label>{{ k.replace('_',' ') }}</label><input name="account_{{ k }}" value="{{ cfg.accounts.get(k,'') }}"></div>{% endfor %}
+  </div>
+  <div class="row">
+    {% for p in ('stripe','mollie','adyen') %}<div><label>{{ p }} on the bank statement (comma-separated name fragments)</label><input name="alias_{{ p }}" value="{{ cfg.counterparty_aliases.get(p, []) | join(', ') }}"></div>{% endfor %}
+  </div>
+  <div class="row">
+    <div><label>Order reference pattern (regex, group 1), for ledgers without a reference column</label><input name="reference_pattern" value="{{ cfg.reference_pattern or '' }}" placeholder="\b(ORD-\d+)\b"></div>
+    <div><label>Memorial journal code</label><input name="memorial_journal" value="{{ cfg.memorial_journal }}"></div>
+    <div><label>Decimal separator in the import file</label><input name="csv_decimal_separator" value="{{ cfg.csv_decimal_separator }}" maxlength="1"></div>
+  </div>
+  <div class="row">
+    <div><label>Payout arrival window (days)</label><input name="payout_arrival_window_days" type="number" value="{{ cfg.payout_arrival_window_days }}"></div>
+    <div><label>Payout missing after (business days)</label><input name="missing_after_business_days" type="number" value="{{ cfg.missing_after_business_days }}"></div>
+    <div><label>Tolerance</label><input name="tolerance" value="{{ cfg.tolerance }}"></div>
+  </div>
+  <label style="display:flex;gap:8px;align-items:center;margin-top:12px"><input type="checkbox" name="csv_header_row" value="1" {% if cfg.csv_header_row %}checked{% endif %} style="min-width:0"> Import file has a header row (Exact's wizard reads line 1 as data: keep this off)</label>
+  <button type="submit">Save</button>
+</form>
+
+<h2>Stripe connection</h2>
+<p class="muted">Create a <b>restricted key</b> in Stripe (Developers > API keys > Create restricted key) with <b>Reports: Write</b> and nothing else, and paste it here. It is stored encrypted under your company's key and used only to run the itemized payout reconciliation report.</p>
+<form class="card" method="post" action="/settings/stripe" style="max-width:560px">
+  {% if stripe %}<p>Connected: <b>{{ stripe[1].mode }}</b> mode, report type {{ stripe[1].report_type }}. <button name="remove" value="1" class="secondary">Remove</button></p>{% endif %}
+  <label for="stripe_key">{{ 'Replace the key' if stripe else 'Restricted key' }}</label><input id="stripe_key" name="stripe_key" placeholder="rk_live_…" autocomplete="off">
+  <button type="submit">{{ 'Replace' if stripe else 'Connect' }}</button>
+</form>
+{% endblock %}

@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}payrecon · {{ tenant.name }}{% endblock %}
+{% block content %}
+<h1>{{ tenant.name }}</h1>
+<p class="muted">Reconcile a month: drop the PSP settlement exports, the bank statement and the ledger export. Formats are detected from the file contents; names don't matter.{% if not stripe %} Connect Stripe under <a href="/settings">Settings</a> to pull its report instead of uploading it.{% endif %}</p>
+
+{% if error %}<div class="error">{{ error }}</div>{% endif %}
+{% if detections %}
+<table><thead><tr><th>File</th><th>Detected as</th><th>Evidence</th></tr></thead><tbody>
+{% for d in detections %}<tr><td>{{ d.name }}</td><td class="{{ 'bad' if d.det.kind == 'unknown' else '' }}">{{ d.det.label }}</td><td class="muted">{{ d.det.evidence }}</td></tr>{% endfor %}
+</tbody></table>
+{% endif %}
+
+<div class="grid">
+<form class="card" method="post" action="/runs" enctype="multipart/form-data">
+  <label for="files">Files (up to one per source: Stripe, Mollie, Adyen, camt.053, ledger, or one anonymised bundle)</label>
+  <input id="files" type="file" name="files" multiple>
+  <div class="row">
+    <div><label for="period">Period (YYYY-MM)</label><input id="period" name="period" value="{{ period }}" pattern="\d{4}-\d{2}" required></div>
+    <div><label for="as_of">Data pulled on</label><input id="as_of" type="date" name="as_of" value="{{ as_of }}" required></div>
+  </div>
+  {% if stripe %}<label style="display:flex;gap:8px;align-items:center;margin-top:12px"><input type="checkbox" name="stripe_fetch" value="1" checked style="min-width:0"> Pull the Stripe payout report for this period (no Stripe file needed)</label>{% endif %}
+  <button type="submit">Reconcile</button>
+</form>
+
+<form class="card" method="post" action="/runs/synthetic">
+  <label for="seed">No files at hand? Run a synthetic month with planted breaks</label>
+  <input id="seed" type="number" name="seed" value="3" min="0" max="9999">
+  <button type="submit" class="secondary">Run synthetic month</button>
+  <p class="muted">Generates Stripe, Mollie, Adyen, camt.053 and ledger files in their real formats, then reconciles them like an upload.</p>
+</form>
+</div>
+
+{% if runs %}
+<h2>Runs</h2>
+<table><thead><tr><th>Run</th><th>Period</th><th>Files</th><th>Breaks</th><th>Unexplained</th></tr></thead><tbody>
+{% for r in runs %}<tr><td><a href="/runs/{{ r.id }}">{{ r.id }}</a>{% if r.synthetic_seed is defined %} <span class="muted">synthetic</span>{% endif %}</td><td>{{ r.period }}</td><td class="muted">{{ r.files | map(attribute='kind') | join(', ') }}</td><td>{{ r.stats.breaks }}</td><td class="{{ 'ok' if r.stats.unexplained == 0 else 'bad' }}">{{ r.stats.unexplained }}</td></tr>{% endfor %}
+</tbody></table>
+{% else %}
+<h2>Accepted formats</h2>
+<table><tbody>{% for k, v in kinds.items() %}<tr><td class="muted">{{ k }}</td><td>{{ v }}</td></tr>{% endfor %}</tbody></table>
+{% endif %}
+{% endblock %}
