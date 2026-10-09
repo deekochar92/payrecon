@@ -83,7 +83,7 @@ python scripts/stripe_seed.py --report   # a few days after day 3: runs the item
 python scripts/stripe_seed.py --fetch frr_...   # download an earlier report run
 ```
 
-No terminal needed: add the test key as repository secret `STRIPE_TEST_MODE` and use Actions > "stripe seed" > Run workflow (mode `dry-run`, then `seed` once a day for three days, then `report` once the payouts have left, about three business days after day 3); seed and report runs commit their json and csv to the branch. The Reporting API works in the sandbox (verified 2026-09-26).
+No terminal needed: add the test key as repository secret `STRIPE_TEST_MODE` and use Actions > "stripe seed" > Run workflow (mode `dry-run`, then `seed` once a day for three days, then `report` a few days after day 3; the sandbox pays out the next business day); seed and report runs commit their json and csv to the branch. The Reporting API works in the sandbox (verified 2026-09-26).
 
 Each run writes `stripe_seed_out/stripe_seed_<date>.json` with the order ids and Stripe ids; keep it next to the downloaded itemized payout reconciliation CSV, they become the fixture and its ground truth.
 
@@ -109,7 +109,7 @@ For the Exact layouts, lines sharing an entry form one booking; a clearing-accou
 
 ## Known limits (M0)
 
-- Stripe and Mollie parsers follow public documentation only; Adyen, camt.053 and Exact Online have been run against real sample files (see `tests/fixtures/`). Adyen `Refunded` and `MerchantPayout` rows are still verified against the docs example only.
+- The Mollie parser follows public documentation only; Stripe (sandbox itemized payout report), Adyen, camt.053 and Exact Online have been run against real files (see `tests/fixtures/`). Adyen `Refunded` and `MerchantPayout` rows are still verified against the docs example only.
 - Synthetic results are 100% because the generator and the engine share the same accounting conventions. That is a regression test, not evidence of real-world accuracy.
 - One ledger currency (EUR). Settlement in other currencies, partial captures, split payments, VAT on PSP fees and weekend payout batching are not handled yet.
 - A posted reserve reclassification (Dr 1150 / Cr clearing) is not yet recognised in the next period's proof.
