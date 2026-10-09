@@ -5,9 +5,12 @@ Nothing is written to the local disk except a temporary folder for the duration 
 """
 from __future__ import annotations
 
+import time
+
 from sqlalchemy import (Boolean, Column, DateTime, ForeignKey, Integer, LargeBinary, MetaData, String, Table,
                         Text, create_engine)
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.pool import StaticPool
 
 metadata = MetaData()
@@ -91,7 +94,9 @@ audit = Table(
 )
 
 
-def connect(url: str) -> Engine:
+def connect(url: str, wait_seconds: int = 180) -> Engine:
+    """Engine plus schema. Waits for the database: on a fresh deployment the web service can start before
+    the managed Postgres accepts connections."""
     if url.startswith("postgres://"):                         # Render/Heroku style URL
         url = "postgresql+psycopg://" + url[len("postgres://"):]
     elif url.startswith("postgresql://"):
@@ -103,5 +108,13 @@ def connect(url: str) -> Engine:
         engine = create_engine(url, **kw)
     else:
         engine = create_engine(url, pool_pre_ping=True)
-    metadata.create_all(engine)
-    return engine
+    deadline = time.monotonic() + wait_seconds
+    while True:
+        try:
+            metadata.create_all(engine)
+            return engine
+        except OperationalError as e:
+            if time.monotonic() > deadline or url.startswith("sqlite"):
+                raise
+            print(f"database not ready ({str(e).splitlines()[0][:120]}); retrying", flush=True)
+            time.sleep(5)
