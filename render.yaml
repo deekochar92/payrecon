@@ -16,6 +16,13 @@ services:
           property: connectionString
       - key: PAYRECON_SECRET
         generateValue: true
+      # Exact Online App Center registration (roadmap 6.3): filled in by the owner in the Render dashboard
+      - key: EXACT_CLIENT_ID
+        sync: false
+      - key: EXACT_CLIENT_SECRET
+        sync: false
+      - key: EXACT_COUNTRY
+        value: nl
 databases:
   - name: payrecon-db
     region: frankfurt

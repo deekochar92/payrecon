@@ -312,14 +312,16 @@ class Store:
         return meta
 
     # ---- connectors
-    def set_connector(self, tenant_id: int, user_id: int, psp: str, secret: str | None, settings: dict) -> None:
+    def set_connector(self, tenant_id: int, user_id: int | None, psp: str, secret: str | None, settings: dict,
+                      audit: bool = True) -> None:
         with self.engine.begin() as c:
             c.execute(delete(connectors).where(connectors.c.tenant_id == tenant_id, connectors.c.psp == psp))
             if secret:
                 c.execute(insert(connectors).values(tenant_id=tenant_id, psp=psp, updated_at=_now(),
                                                     secret=encrypt(self._fernet(tenant_id), secret.encode()),
                                                     settings_json=json.dumps(settings)))
-            self._audit(c, tenant_id, user_id, "connector_saved" if secret else "connector_removed", {"psp": psp})
+            if audit:
+                self._audit(c, tenant_id, user_id, "connector_saved" if secret else "connector_removed", {"psp": psp})
 
     def connector(self, tenant_id: int, psp: str) -> tuple[str, dict] | None:
         with self.engine.begin() as c:
@@ -400,7 +402,8 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
                     runs=[r for r in all_runs if not r.get("draft")],
                     drafts=[r for r in all_runs if r.get("draft") and not r.get("completed_by")],
                     alerts=store.alerts(user.tenant_id), tenant=store.tenant(user.tenant_id),
-                    stripe=store.connector(user.tenant_id, "stripe") is not None, **ctx)
+                    stripe=store.connector(user.tenant_id, "stripe") is not None,
+                    exact=store.connector(user.tenant_id, "exact") is not None, **ctx)
 
     # ---- public pages
     @app.get("/", response_class=HTMLResponse)
@@ -449,7 +452,7 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
     # ---- runs
     @app.post("/runs")
     async def create_run(request: Request, period: str = Form(...), as_of: str = Form(...),
-                         files: list[UploadFile] = File(default=[]), stripe_fetch: str = Form("")):
+                         files: list[UploadFile] = File(default=[]), stripe_fetch: str = Form(""), exact_fetch: str = Form("")):
         u = current_user(request)
         if not re.fullmatch(r"\d{4}-\d{2}", period):
             return dashboard(request, u, error="Period must be YYYY-MM.")
@@ -473,6 +476,13 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
             except Exception as e:   # noqa: BLE001 - shown to the user, logged
                 store.log(u.tenant_id, u.id, "stripe_report_failed", {"period": period, "error": str(e)}, ok=False)
                 return dashboard(request, u, error=f"Stripe report failed: {e}")
+        if exact_fetch:
+            try:
+                saved.append(exact_ledger(u.tenant_id, period))
+                store.log(u.tenant_id, u.id, "exact_ledger_fetched", {"period": period})
+            except Exception as e:   # noqa: BLE001
+                store.log(u.tenant_id, u.id, "exact_ledger_failed", {"period": period, "error": str(e)}, ok=False)
+                return dashboard(request, u, error=f"Exact Online ledger failed: {e}")
         if not saved:
             return dashboard(request, u, error="Choose at least one file.")
         try:
@@ -501,9 +511,14 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
 
     @app.post("/runs/{run_id}/complete")
     async def complete_draft(request: Request, run_id: str, as_of: str = Form(...),
-                             files: list[UploadFile] = File(default=[])):
+                             files: list[UploadFile] = File(default=[]), exact_fetch: str = Form("")):
         u = current_user(request)
         saved = []
+        if exact_fetch:
+            try:
+                saved.append(exact_ledger(u.tenant_id, store.run_meta(u.tenant_id, run_id)["period"]))
+            except Exception as e:   # noqa: BLE001
+                return dashboard(request, u, error=f"Exact Online ledger failed: {e}")
         for f in files:
             if f.filename:
                 data = await f.read()
@@ -511,7 +526,7 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
                     return dashboard(request, u, error=f"{f.filename} is larger than 25 MB.")
                 saved.append((SAFE_NAME.sub("_", Path(f.filename).name) or "file", data))
         if not saved:
-            return dashboard(request, u, error="Upload the bank statement and the ledger export to complete the draft.")
+            return dashboard(request, u, error="Upload the bank statement (and the ledger export, unless Exact is connected) to complete the draft.")
         try:
             meta = store.complete_draft(u.tenant_id, u.id, run_id, saved, as_of)
         except ValueError as e:
@@ -588,8 +603,10 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
 
     def settings_page(request: Request, u, **ctx) -> HTMLResponse:
         cfg = store.config(u.tenant_id)
+        exact_conn = store.connector(u.tenant_id, "exact")
         return page(request, "settings.html", cfg=cfg, account_keys=ACCOUNT_KEYS, tenant=store.tenant(u.tenant_id),
-                    stripe=store.connector(u.tenant_id, "stripe"), schedule=store.schedule(u.tenant_id), **ctx)
+                    stripe=store.connector(u.tenant_id, "stripe"), schedule=store.schedule(u.tenant_id),
+                    exact=exact_conn[1] if exact_conn else None, exact_configured=ex.configured(), **ctx)
 
     @app.post("/settings/schedule")
     def settings_schedule(request: Request, monthly_enabled: str = Form(""), monthly_day: int = Form(3),
@@ -654,6 +671,87 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
         except Exception as e:  # noqa: BLE001
             return settings_page(request, u, error=f"Stripe refused the key: {e}")
         store.set_connector(u.tenant_id, u.id, "stripe", key, info)
+        return settings_page(request, u, saved=True)
+
+    # ---- Exact Online (roadmap 6.3)
+    from . import exact as ex
+
+    def exact_client(tenant_id: int):
+        conn = store.connector(tenant_id, "exact")
+        if not conn:
+            return None, None
+        tokens, settings = json.loads(conn[0]), conn[1]
+
+        def save(t):
+            store.set_connector(tenant_id, None, "exact", json.dumps(t), settings, audit=False)
+        return ex.Exact(tokens, save), settings
+
+    def exact_ledger(tenant_id: int, period: str) -> tuple[str, bytes]:
+        client, settings = exact_client(tenant_id)
+        if not client or not settings.get("division"):
+            raise ex.ExactError("Exact Online is not connected (Settings).")
+        cfg = store.config(tenant_id)
+        start, end = _period(period)
+        return (f"exact_{period}.json", ex.ledger_json(client, int(settings["division"]),
+                                                         sorted(set(cfg.clearing_accounts.values())), start, end))
+
+    @app.get("/connect/exact")
+    def connect_exact(request: Request):
+        u = current_user(request)
+        if not ex.configured():
+            return settings_page(request, u, error="Exact Online is not configured on this server (EXACT_CLIENT_ID / EXACT_CLIENT_SECRET).")
+        state = ex.new_state()
+        resp = RedirectResponse(ex.auth_url(str(request.url_for("exact_callback")).replace("http://", "https://")
+                                            if request.headers.get("x-forwarded-proto") == "https" else str(request.url_for("exact_callback")), state), status_code=303)
+        resp.set_cookie("exact_state", f"{state}:{u.id}", max_age=600, httponly=True, samesite="lax")
+        return resp
+
+    @app.get("/connect/exact/callback")
+    def exact_callback(request: Request, code: str = "", state: str = "", error: str = ""):
+        u = current_user(request)
+        expected = request.cookies.get("exact_state", "")
+        if error or not code or expected != f"{state}:{u.id}":
+            store.log(u.tenant_id, u.id, "exact_connect_failed", {"error": error or "state mismatch"}, ok=False)
+            return settings_page(request, u, error=f"Exact Online did not connect: {error or 'state mismatch, try again'}")
+        redirect = str(request.url_for("exact_callback"))
+        if request.headers.get("x-forwarded-proto") == "https":
+            redirect = redirect.replace("http://", "https://")
+        try:
+            tokens = ex.exchange_code(code, redirect)
+            client = ex.Exact(tokens, lambda t: None)
+            me = client.me()
+            current = int(me["CurrentDivision"])
+            divisions = client.divisions(current)
+            settings = {"division": current, "divisions": divisions, "user": me.get("FullName") or me.get("UserName"),
+                        "connected": date.today().isoformat()}
+        except ex.ExactError as e:
+            store.log(u.tenant_id, u.id, "exact_connect_failed", {"error": str(e)}, ok=False)
+            return settings_page(request, u, error=f"Exact Online did not connect: {e}")
+        store.set_connector(u.tenant_id, u.id, "exact", json.dumps(client.tokens), settings)
+        resp = RedirectResponse("/settings", status_code=303)
+        resp.delete_cookie("exact_state")
+        return resp
+
+    @app.post("/settings/exact")
+    def settings_exact(request: Request, division: str = Form(""), remove: str = Form(""), refresh_accounts: str = Form("")):
+        u = current_user(request)
+        if remove:
+            store.set_connector(u.tenant_id, u.id, "exact", None, {})
+            return settings_page(request, u, saved=True)
+        client, settings = exact_client(u.tenant_id)
+        if not client:
+            return settings_page(request, u, error="Exact Online is not connected.")
+        if division:
+            if int(division) not in {d["code"] for d in settings.get("divisions", [])}:
+                return settings_page(request, u, error="Unknown administration.")
+            settings["division"] = int(division)
+            settings.pop("gl_accounts", None)
+        if refresh_accounts or (division and "gl_accounts" not in settings):
+            try:
+                settings["gl_accounts"] = client.gl_accounts(int(settings["division"]))
+            except ex.ExactError as e:
+                return settings_page(request, u, error=f"Chart of accounts not loaded: {e}")
+        store.set_connector(u.tenant_id, u.id, "exact", json.dumps(client.tokens), settings)
         return settings_page(request, u, saved=True)
 
     @app.get("/audit", response_class=HTMLResponse)

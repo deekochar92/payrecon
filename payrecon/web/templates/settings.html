@@ -9,13 +9,13 @@
 <p class="muted">The ledger accounts the engine reads from and proposes entries to. These are the defaults of a Dutch chart; change them to match your administration. Applies to runs created after saving.</p>
 <form class="card" method="post" action="/settings">
   <div class="row">
-    <div><label>Stripe clearing account</label><input name="clearing_stripe" value="{{ cfg.clearing_accounts.get('stripe','') }}"></div>
-    <div><label>Mollie clearing account</label><input name="clearing_mollie" value="{{ cfg.clearing_accounts.get('mollie','') }}"></div>
-    <div><label>Adyen clearing account</label><input name="clearing_adyen" value="{{ cfg.clearing_accounts.get('adyen','') }}"></div>
-    <div><label>Bank account</label><input name="bank_account" value="{{ cfg.bank_account }}"></div>
+    <div><label>Stripe clearing account</label><input list="gl" name="clearing_stripe" value="{{ cfg.clearing_accounts.get('stripe','') }}"></div>
+    <div><label>Mollie clearing account</label><input list="gl" name="clearing_mollie" value="{{ cfg.clearing_accounts.get('mollie','') }}"></div>
+    <div><label>Adyen clearing account</label><input list="gl" name="clearing_adyen" value="{{ cfg.clearing_accounts.get('adyen','') }}"></div>
+    <div><label>Bank account</label><input list="gl" name="bank_account" value="{{ cfg.bank_account }}"></div>
   </div>
   <div class="row">
-    {% for k in account_keys %}<div><label>{{ k.replace('_',' ') }}</label><input name="account_{{ k }}" value="{{ cfg.accounts.get(k,'') }}"></div>{% endfor %}
+    {% for k in account_keys %}<div><label>{{ k.replace('_',' ') }}</label><input list="gl" name="account_{{ k }}" value="{{ cfg.accounts.get(k,'') }}"></div>{% endfor %}
   </div>
   <div class="row">
     {% for p in ('stripe','mollie','adyen') %}<div><label>{{ p }} on the bank statement (comma-separated name fragments)</label><input name="alias_{{ p }}" value="{{ cfg.counterparty_aliases.get(p, []) | join(', ') }}"></div>{% endfor %}
@@ -33,6 +33,25 @@
   <label style="display:flex;gap:8px;align-items:center;margin-top:12px"><input type="checkbox" name="csv_header_row" value="1" {% if cfg.csv_header_row %}checked{% endif %} style="min-width:0"> Import file has a header row (Exact's wizard reads line 1 as data: keep this off)</label>
   <button type="submit">Save</button>
 </form>
+
+<h2>Exact Online connection</h2>
+{% if exact %}
+<form class="card" method="post" action="/settings/exact" style="max-width:640px">
+  <p>Connected as <b>{{ exact.user }}</b> since {{ exact.connected }}. The ledger for a period is read from the API at run time; no export needed.</p>
+  <label for="division">Administration</label>
+  <select id="division" name="division">{% for d in exact.divisions %}<option value="{{ d.code }}" {% if d.code == exact.division %}selected{% endif %}>{{ d.name }} ({{ d.code }}{% if d.currency %}, {{ d.currency }}{% endif %})</option>{% endfor %}</select>
+  <button type="submit">Use this administration</button>
+  <button type="submit" name="refresh_accounts" value="1" class="secondary">Load chart of accounts</button>
+  <button type="submit" name="remove" value="1" class="secondary">Disconnect</button>
+  {% if exact.gl_accounts %}<p class="muted">{{ exact.gl_accounts | length }} GL accounts loaded; the account fields above suggest them.</p>{% endif %}
+</form>
+{% if exact.gl_accounts %}<datalist id="gl">{% for a in exact.gl_accounts %}<option value="{{ a.code }}">{{ a.description }}</option>{% endfor %}</datalist>{% endif %}
+{% elif exact_configured %}
+<p class="muted">Read the ledger straight from your administration instead of uploading an export. You log in at Exact and approve payrecon; tokens are stored encrypted under your company's key.</p>
+<p><a href="/connect/exact"><button type="button">Connect Exact Online</button></a></p>
+{% else %}
+<p class="muted">Not available on this server yet (Exact App Center registration pending).</p>
+{% endif %}
 
 <h2>Schedule</h2>
 <p class="muted">Needs the Stripe connection below. The monthly draft pulls last month's report on the chosen day and waits for the bank statement and ledger. The daily check compares this month's Stripe data with last month's and raises alerts on the workspace page for a fee-rate jump, new disputes and reserves or adjustments.</p>

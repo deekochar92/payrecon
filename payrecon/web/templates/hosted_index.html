@@ -15,8 +15,9 @@
 {% for d in drafts %}
 <form class="card" id="draft-{{ d.id }}" method="post" action="/runs/{{ d.id }}/complete" enctype="multipart/form-data">
   <b>Draft for {{ d.period }}</b> <span class="muted">· Stripe report pulled on {{ d.as_of }} ({{ d.stats.settlement_lines_in_period }} lines, {{ d.stats.payouts_in_period }} payouts)</span>
-  <label for="files-{{ d.id }}">Add the bank statement (camt.053) and the ledger export to complete it</label>
+  <label for="files-{{ d.id }}">Add the bank statement (camt.053){% if not exact %} and the ledger export{% endif %} to complete it</label>
   <input id="files-{{ d.id }}" type="file" name="files" multiple required>
+  {% if exact %}<label style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" name="exact_fetch" value="1" checked style="min-width:0"> Read the ledger from Exact Online</label>{% endif %}
   <div class="row"><div><label>Data pulled on</label><input type="date" name="as_of" value="{{ as_of }}" required></div></div>
   <button type="submit">Complete reconciliation</button>
 </form>
@@ -36,6 +37,7 @@
     <div><label for="as_of">Data pulled on</label><input id="as_of" type="date" name="as_of" value="{{ as_of }}" required></div>
   </div>
   {% if stripe %}<label style="display:flex;gap:8px;align-items:center;margin-top:12px"><input type="checkbox" name="stripe_fetch" value="1" checked style="min-width:0"> Pull the Stripe payout report for this period (no Stripe file needed)</label>{% endif %}
+  {% if exact %}<label style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" name="exact_fetch" value="1" checked style="min-width:0"> Read the ledger from Exact Online for this period (no ledger export needed)</label>{% endif %}
   <button type="submit">Reconcile</button>
 </form>
 

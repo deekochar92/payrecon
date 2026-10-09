@@ -59,6 +59,9 @@ Owner decision 2026-10-09: build the product end to end ahead of the Phase 5/6 g
   - [x] Stripe: restricted key stored encrypted per tenant (Settings), report pulled for the period at run time (`payrecon/hosted/stripe.py`)
   - [ ] Mollie (needs the live settlement export first, see 1.5), Adyen report download
 - [ ] 6.3 Exact Online connection: read, then approved write-back (the owner registers the app in Exact's App Center)
+  - [x] read side built (Linear LEA-58, 2026-10-09): OAuth2 code flow, encrypted per-tenant tokens rotated on refresh, division picker, chart of accounts loaded into the settings page, period ledger via `bulk/Financial/TransactionLines` (clearing-account hits, then whole entries) plus opening balance from `financial/ReportingBalance`, emitted in the OData shape the parser reads; run and draft forms read the ledger from Exact. Tests against recorded shapes in `tests/test_exact_connector.py`.
+  - [ ] owner registers the app (redirect URI `https://payrecon-ot7p.onrender.com/connect/exact/callback`), sets `EXACT_CLIENT_ID` / `EXACT_CLIENT_SECRET` on Render; first real connection against the trial administration verifies the endpoints and the opening balance
+  - [ ] write-back: post confirmed entries as GeneralJournalEntries (Linear LEA-69)
 - [ ] 6.4 Rule learning from confirmed decisions, replayed on past months before going live
 - [ ] 6.5 LLM layer for unexplained items and the month-end summary, through an EU endpoint. The LLM never produces booked numbers.
 - [ ] 6.6 Daily runs and alerts: missing payout, fee spike, reserve change
