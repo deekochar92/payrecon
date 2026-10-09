@@ -34,6 +34,15 @@
   <button type="submit">Save</button>
 </form>
 
+<h2>Schedule</h2>
+<p class="muted">Needs the Stripe connection below. The monthly draft pulls last month's report on the chosen day and waits for the bank statement and ledger. The daily check compares this month's Stripe data with last month's and raises alerts on the workspace page for a fee-rate jump, new disputes and reserves or adjustments.</p>
+<form class="card" method="post" action="/settings/schedule" style="max-width:560px">
+  <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="monthly_enabled" value="1" {% if schedule.monthly_enabled %}checked{% endif %} style="min-width:0"> Create last month's draft on day <input name="monthly_day" type="number" min="1" max="28" value="{{ schedule.monthly_day }}" style="min-width:0;width:70px"> of each month</label>
+  <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="daily_enabled" value="1" {% if schedule.daily_enabled %}checked{% endif %} style="min-width:0"> Check Stripe daily and raise alerts</label>
+  {% if schedule.last_monthly_period or schedule.last_daily_date %}<p class="muted">Last draft: {{ schedule.last_monthly_period or 'never' }} · last daily check: {{ schedule.last_daily_date or 'never' }}</p>{% endif %}
+  <button type="submit">Save schedule</button>
+</form>
+
 <h2>Stripe connection</h2>
 <p class="muted">Create a <b>restricted key</b> in Stripe (Developers > API keys > Create restricted key) with <b>Reports: Write</b> and nothing else, and paste it here. It is stored encrypted under your company's key and used only to run the itemized payout reconciliation report.</p>
 <form class="card" method="post" action="/settings/stripe" style="max-width:560px">

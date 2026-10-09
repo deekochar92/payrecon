@@ -62,6 +62,8 @@ Owner decision 2026-10-09: build the product end to end ahead of the Phase 5/6 g
 - [ ] 6.4 Rule learning from confirmed decisions, replayed on past months before going live
 - [ ] 6.5 LLM layer for unexplained items and the month-end summary, through an EU endpoint. The LLM never produces booked numbers.
 - [ ] 6.6 Daily runs and alerts: missing payout, fee spike, reserve change
+  - [x] schedule per tenant (Settings): monthly draft run from the Stripe report on day N, completed by uploading bank + ledger; daily Stripe check raising keyed alerts (fee-rate jump ≥20% and ≥0.2pp, new disputes, reserves/adjustments) shown on the workspace page; "Check Stripe now" button; scheduler thread in the web process, idempotent per tenant and day (`payrecon/hosted/schedule.py`)
+  - [ ] missing-payout alert needs bank data: comes with a bank connector or the completed run; email delivery of alerts comes with the operations item (no email yet)
 
 ## Phase 7: Scale (technical part)
 - [ ] 7.2 Pricing page and self-serve sign-up with a trial on the customer's own files

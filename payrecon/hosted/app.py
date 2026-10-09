@@ -37,7 +37,7 @@ from ..synth import generate
 from ..web.app import TEMPLATES
 from . import auth
 from .crypto import Keyring, decrypt, encrypt
-from .db import audit, blobs, connectors, connect, decisions, runs, tenants, users
+from .db import alerts, audit, blobs, connectors, connect, decisions, runs, schedules, tenants, users
 
 SAFE_NAME = re.compile(r"[^A-Za-z0-9._-]+")
 COOKIE = "payrecon_session"
@@ -103,6 +103,11 @@ class Store:
     def tenant(self, tenant_id: int):
         with self.engine.begin() as c:
             return c.execute(select(tenants).where(tenants.c.id == tenant_id)).first()
+
+    def owner_id(self, tenant_id: int) -> int:
+        """The workspace's first user: the scheduler acts in that name (runs.created_by is NOT NULL on live databases)."""
+        with self.engine.begin() as c:
+            return c.execute(select(users.c.id).where(users.c.tenant_id == tenant_id).order_by(users.c.id)).scalar_one()
 
     def config(self, tenant_id: int) -> Config:
         return Config.from_dict(json.loads(self.tenant(tenant_id).config_json))
@@ -231,6 +236,81 @@ class Store:
                                                             "new_class": new_class or None, "comment": bool(comment.strip())})
         return d
 
+    # ---- schedules and alerts (roadmap 6.6)
+    def schedule(self, tenant_id: int) -> dict:
+        with self.engine.begin() as c:
+            row = c.execute(select(schedules).where(schedules.c.tenant_id == tenant_id)).first()
+        if not row:
+            return {"monthly_enabled": False, "monthly_day": 3, "daily_enabled": False,
+                    "last_monthly_period": None, "last_daily_date": None}
+        return dict(row._mapping)
+
+    def save_schedule(self, tenant_id: int, user_id: int, monthly_enabled: bool, monthly_day: int, daily_enabled: bool) -> None:
+        cur = self.schedule(tenant_id)
+        with self.engine.begin() as c:
+            c.execute(delete(schedules).where(schedules.c.tenant_id == tenant_id))
+            c.execute(insert(schedules).values(tenant_id=tenant_id, monthly_enabled=monthly_enabled,
+                                               monthly_day=max(1, min(28, monthly_day)), daily_enabled=daily_enabled,
+                                               last_monthly_period=cur["last_monthly_period"],
+                                               last_daily_date=cur["last_daily_date"], updated_at=_now()))
+            self._audit(c, tenant_id, user_id, "schedule_saved",
+                        {"monthly": monthly_enabled, "day": monthly_day, "daily": daily_enabled})
+
+    def schedules_due(self, today: date) -> list[dict]:
+        """Tenants whose monthly draft or daily check has not run yet for this period / day."""
+        from .schedule import previous_month
+        period = f"{previous_month(today)[0]:%Y-%m}"
+        with self.engine.begin() as c:
+            rows = c.execute(select(schedules)).all()
+        out = []
+        for r in rows:
+            monthly = r.monthly_enabled and today.day >= r.monthly_day and r.last_monthly_period != period
+            daily = r.daily_enabled and r.last_daily_date != today.isoformat()
+            if monthly or daily:
+                out.append({"tenant_id": r.tenant_id, "monthly_due": bool(monthly), "daily_due": bool(daily)})
+        return out
+
+    def mark_schedule(self, tenant_id: int, monthly_period: str | None = None, daily_date: str | None = None) -> None:
+        values = {k: v for k, v in (("last_monthly_period", monthly_period), ("last_daily_date", daily_date)) if v}
+        with self.engine.begin() as c:
+            c.execute(update(schedules).where(schedules.c.tenant_id == tenant_id).values(**values))
+
+    def add_alert(self, tenant_id: int, a: dict) -> bool:
+        """Insert unless the key was already raised for this tenant. Returns True when new."""
+        with self.engine.begin() as c:
+            if c.execute(select(alerts.c.id).where(alerts.c.tenant_id == tenant_id, alerts.c.key == a["key"])).first():
+                return False
+            c.execute(insert(alerts).values(tenant_id=tenant_id, key=a["key"], kind=a["kind"], message=a["message"],
+                                            run_id=a.get("run_id"), data_json=json.dumps(a.get("data", {})),
+                                            created_at=_now()))
+            self._audit(c, tenant_id, None, "alert", {"kind": a["kind"], "key": a["key"]})
+        return True
+
+    def alerts(self, tenant_id: int, unseen_only: bool = True, limit: int = 50) -> list[dict]:
+        q = select(alerts).where(alerts.c.tenant_id == tenant_id)
+        if unseen_only:
+            q = q.where(alerts.c.seen_at.is_(None))
+        with self.engine.begin() as c:
+            rows = c.execute(q.order_by(desc(alerts.c.id)).limit(limit)).all()
+        return [dict(r._mapping) for r in rows]
+
+    def mark_alert_seen(self, tenant_id: int, alert_id: int) -> None:
+        with self.engine.begin() as c:
+            c.execute(update(alerts).where(alerts.c.tenant_id == tenant_id, alerts.c.id == alert_id).values(seen_at=_now()))
+
+    def complete_draft(self, tenant_id: int, user_id: int, draft_id: str, files: list[tuple[str, bytes]], as_of: str) -> dict:
+        """The real run: the draft's stored Stripe report plus the uploaded bank statement and ledger."""
+        draft = self.run_meta(tenant_id, draft_id)
+        if not draft.get("draft"):
+            raise ValueError("that run is not a draft")
+        inputs = self.inputs(tenant_id, draft_id) + files
+        meta = self.create_run(tenant_id, user_id, draft["period"], as_of, inputs, {"completed_from": draft_id})
+        draft["completed_by"] = meta["id"]
+        with self.engine.begin() as c:
+            c.execute(update(runs).where(runs.c.id == draft_id).values(meta_json=json.dumps(draft, default=str)))
+            c.execute(update(alerts).where(alerts.c.tenant_id == tenant_id, alerts.c.run_id == draft_id).values(seen_at=_now()))
+        return meta
+
     # ---- connectors
     def set_connector(self, tenant_id: int, user_id: int, psp: str, secret: str | None, settings: dict) -> None:
         with self.engine.begin() as c:
@@ -249,7 +329,7 @@ class Store:
         return decrypt(self._fernet(tenant_id), row.secret).decode(), json.loads(row.settings_json)
 
 
-def create_hosted_app(database_url: str | None = None, secret: str | None = None) -> FastAPI:
+def create_hosted_app(database_url: str | None = None, secret: str | None = None, scheduler: bool = False) -> FastAPI:
     database_url = database_url or os.environ.get("DATABASE_URL", "sqlite:///payrecon_hosted.db")
     secret = secret or os.environ.get("PAYRECON_SECRET") or ""
     if not secret:
@@ -257,6 +337,9 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
     store = Store(database_url, secret)
     app = FastAPI(title="payrecon", docs_url=None, redoc_url=None)
     app.state.store = store
+    if scheduler:
+        from .schedule import start_scheduler
+        app.state.scheduler = start_scheduler(store)
 
     # ---- helpers
     def page(request: Request, name: str, **ctx) -> HTMLResponse:
@@ -312,8 +395,11 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
                 "labels": {c.value: BREAK_LABELS[c] for c in ORDER}}
 
     def dashboard(request: Request, user, **ctx) -> HTMLResponse:
+        all_runs = store.list_runs(user.tenant_id)
         return page(request, "hosted_index.html", period=_last_month(), as_of=date.today().isoformat(),
-                    runs=store.list_runs(user.tenant_id), tenant=store.tenant(user.tenant_id),
+                    runs=[r for r in all_runs if not r.get("draft")],
+                    drafts=[r for r in all_runs if r.get("draft") and not r.get("completed_by")],
+                    alerts=store.alerts(user.tenant_id), tenant=store.tenant(user.tenant_id),
                     stripe=store.connector(user.tenant_id, "stripe") is not None, **ctx)
 
     # ---- public pages
@@ -413,6 +499,45 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
                                 {"synthetic_seed": seed})
         return RedirectResponse(f"/runs/{meta['id']}", status_code=303)
 
+    @app.post("/runs/{run_id}/complete")
+    async def complete_draft(request: Request, run_id: str, as_of: str = Form(...),
+                             files: list[UploadFile] = File(default=[])):
+        u = current_user(request)
+        saved = []
+        for f in files:
+            if f.filename:
+                data = await f.read()
+                if len(data) > MAX_UPLOAD:
+                    return dashboard(request, u, error=f"{f.filename} is larger than 25 MB.")
+                saved.append((SAFE_NAME.sub("_", Path(f.filename).name) or "file", data))
+        if not saved:
+            return dashboard(request, u, error="Upload the bank statement and the ledger export to complete the draft.")
+        try:
+            meta = store.complete_draft(u.tenant_id, u.id, run_id, saved, as_of)
+        except ValueError as e:
+            return dashboard(request, u, error=str(e))
+        return RedirectResponse(f"/runs/{meta['id']}", status_code=303)
+
+    @app.post("/alerts/{alert_id}/seen")
+    def alert_seen(request: Request, alert_id: int):
+        u = current_user(request)
+        store.mark_alert_seen(u.tenant_id, alert_id)
+        return RedirectResponse("/", status_code=303)
+
+    @app.post("/checks/run")
+    def run_checks_now(request: Request):
+        """The daily check on demand (also what the scheduler does for this tenant)."""
+        u = current_user(request)
+        from .schedule import daily_check
+        from .stripe import fetch_report
+        try:
+            new = daily_check(store, u.tenant_id, date.today(), fetch_report)
+        except Exception as e:  # noqa: BLE001
+            store.log(u.tenant_id, u.id, "check_failed", {"error": str(e)}, ok=False)
+            return dashboard(request, u, error=f"Stripe check failed: {e}")
+        store.log(u.tenant_id, u.id, "check_run", {"new_alerts": len(new)})
+        return dashboard(request, u, notice=f"Checked Stripe: {len(new)} new alert(s).")
+
     @app.get("/runs/{run_id}", response_class=HTMLResponse)
     def show_run(request: Request, run_id: str):
         u = current_user(request)
@@ -464,7 +589,16 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
     def settings_page(request: Request, u, **ctx) -> HTMLResponse:
         cfg = store.config(u.tenant_id)
         return page(request, "settings.html", cfg=cfg, account_keys=ACCOUNT_KEYS, tenant=store.tenant(u.tenant_id),
-                    stripe=store.connector(u.tenant_id, "stripe"), **ctx)
+                    stripe=store.connector(u.tenant_id, "stripe"), schedule=store.schedule(u.tenant_id), **ctx)
+
+    @app.post("/settings/schedule")
+    def settings_schedule(request: Request, monthly_enabled: str = Form(""), monthly_day: int = Form(3),
+                          daily_enabled: str = Form("")):
+        u = current_user(request)
+        if (monthly_enabled or daily_enabled) and not store.connector(u.tenant_id, "stripe"):
+            return settings_page(request, u, error="Connect Stripe first: the schedule pulls its report.")
+        store.save_schedule(u.tenant_id, u.id, bool(monthly_enabled), monthly_day, bool(daily_enabled))
+        return settings_page(request, u, saved=True)
 
     @app.get("/settings", response_class=HTMLResponse)
     def settings_form(request: Request):

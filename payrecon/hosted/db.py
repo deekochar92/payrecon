@@ -8,7 +8,7 @@ from __future__ import annotations
 import time
 
 from sqlalchemy import (Boolean, Column, DateTime, ForeignKey, Integer, LargeBinary, MetaData, String, Table,
-                        Text, create_engine)
+                        Text, UniqueConstraint, create_engine)
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.pool import StaticPool
@@ -49,7 +49,7 @@ runs = Table(
     Column("period", String(7), nullable=False),
     Column("as_of", String(10), nullable=False),
     Column("created_at", DateTime(timezone=True), nullable=False),
-    Column("created_by", Integer, ForeignKey("users.id"), nullable=False),
+    Column("created_by", Integer, ForeignKey("users.id"), nullable=True),   # None: created by the scheduler
     Column("meta_json", Text, nullable=False),               # files, detections, stats, config snapshot
 )
 
@@ -80,6 +80,30 @@ connectors = Table(
     Column("secret", LargeBinary, nullable=False),            # encrypted under the tenant key
     Column("settings_json", Text, nullable=False, default="{}"),
     Column("updated_at", DateTime(timezone=True), nullable=False),
+)
+
+schedules = Table(
+    "schedules", metadata,
+    Column("tenant_id", Integer, ForeignKey("tenants.id"), primary_key=True),
+    Column("monthly_enabled", Boolean, nullable=False, default=False),
+    Column("monthly_day", Integer, nullable=False, default=3),       # day of month for last month's draft
+    Column("daily_enabled", Boolean, nullable=False, default=False),
+    Column("last_monthly_period", String(7), nullable=True),
+    Column("last_daily_date", String(10), nullable=True),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+)
+
+alerts = Table(
+    "alerts", metadata,
+    Column("id", Integer, primary_key=True),
+    Column("tenant_id", Integer, ForeignKey("tenants.id"), nullable=False, index=True),
+    Column("key", String(200), nullable=False),                     # dedupe within a tenant
+    Column("kind", String(40), nullable=False),
+    Column("message", Text, nullable=False),
+    Column("run_id", String(40), nullable=True),
+    Column("data_json", Text, nullable=False, default="{}"),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("seen_at", DateTime(timezone=True), nullable=True),
 )
 
 audit = Table(

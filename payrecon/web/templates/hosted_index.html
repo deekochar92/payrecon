@@ -5,6 +5,22 @@
 <p class="muted">Reconcile a month: drop the PSP settlement exports, the bank statement and the ledger export. Formats are detected from the file contents; names don't matter.{% if not stripe %} Connect Stripe under <a href="/settings">Settings</a> to pull its report instead of uploading it.{% endif %}</p>
 
 {% if error %}<div class="error">{{ error }}</div>{% endif %}
+{% if notice %}<p class="ok">{{ notice }}</p>{% endif %}
+{% if alerts %}
+<h2>Alerts</h2>
+<table><tbody>
+{% for a in alerts %}<tr><td class="muted" style="white-space:nowrap">{{ a.created_at.strftime('%-d %b') }}</td><td>{{ a.message }}{% if a.run_id %} <a href="#draft-{{ a.run_id }}">Complete it below.</a>{% endif %}</td><td><form method="post" action="/alerts/{{ a.id }}/seen" style="margin:0"><button class="secondary" style="margin:0;padding:3px 8px;font-size:12px">Seen</button></form></td></tr>{% endfor %}
+</tbody></table>
+{% endif %}
+{% for d in drafts %}
+<form class="card" id="draft-{{ d.id }}" method="post" action="/runs/{{ d.id }}/complete" enctype="multipart/form-data">
+  <b>Draft for {{ d.period }}</b> <span class="muted">· Stripe report pulled on {{ d.as_of }} ({{ d.stats.settlement_lines_in_period }} lines, {{ d.stats.payouts_in_period }} payouts)</span>
+  <label for="files-{{ d.id }}">Add the bank statement (camt.053) and the ledger export to complete it</label>
+  <input id="files-{{ d.id }}" type="file" name="files" multiple required>
+  <div class="row"><div><label>Data pulled on</label><input type="date" name="as_of" value="{{ as_of }}" required></div></div>
+  <button type="submit">Complete reconciliation</button>
+</form>
+{% endfor %}
 {% if detections %}
 <table><thead><tr><th>File</th><th>Detected as</th><th>Evidence</th></tr></thead><tbody>
 {% for d in detections %}<tr><td>{{ d.name }}</td><td class="{{ 'bad' if d.det.kind == 'unknown' else '' }}">{{ d.det.label }}</td><td class="muted">{{ d.det.evidence }}</td></tr>{% endfor %}
@@ -28,7 +44,9 @@
   <input id="seed" type="number" name="seed" value="3" min="0" max="9999">
   <button type="submit" class="secondary">Run synthetic month</button>
   <p class="muted">Generates Stripe, Mollie, Adyen, camt.053 and ledger files in their real formats, then reconciles them like an upload.</p>
+  {% if stripe %}<p class="muted">Stripe is connected: <button type="submit" form="checks" class="secondary" style="margin:0;padding:4px 10px;font-size:12px">Check Stripe now</button> (fee rate, disputes, reserves; also runs daily when scheduled under Settings).</p>{% endif %}
 </form>
+{% if stripe %}<form id="checks" method="post" action="/checks/run"></form>{% endif %}
 </div>
 
 {% if runs %}

@@ -180,3 +180,91 @@ def test_security_headers(app):
     assert "strict-transport-security" not in h
     h = a.get("/", headers={"x-forwarded-proto": "https"}).headers
     assert h["strict-transport-security"].startswith("max-age=")
+
+
+# ---- roadmap 6.6: schedule, drafts, alerts
+from datetime import date, datetime, timezone  # noqa: E402
+from decimal import Decimal  # noqa: E402
+
+from payrecon.hosted import schedule as sch  # noqa: E402
+from payrecon.models import LineType, SettlementLine  # noqa: E402
+
+STRIPE_CSV = open("tests/fixtures/stripe_test_mode_itemized.csv", "rb").read()
+
+
+def _line(i, kind, gross, fee, day=5, cur="EUR"):
+    g, f = Decimal(gross), Decimal(fee)
+    return SettlementLine(psp="stripe", line_id=f"txn_{i}", type=kind, gross=g, fee=f, net=g - f, currency=cur,
+                          event_date=date(2026, 10, day), payout_id="po_1", merchant_reference=f"ORD-{i}")
+
+
+def test_alert_rules_are_pure_and_keyed():
+    prev = [_line(i, LineType.CHARGE, "100.00", "2.00") for i in range(5)]           # 2.0%
+    cur = [_line(10 + i, LineType.CHARGE, "100.00", "2.60") for i in range(5)]       # 2.6%: +30%, +0.6pp
+    cur += [_line(99, LineType.CHARGEBACK, "-50.00", "15.00"), _line(98, LineType.ADJUSTMENT, "-120.00", "0.00")]
+    found = sch.alerts_from_lines(prev, cur, "2026-10")
+    assert [a["kind"] for a in found] == ["fee_spike", "dispute", "balance_movement"]
+    assert found[0]["key"] == "fee:2026-10" and "2.60%" in found[0]["message"] and "2.00%" in found[0]["message"]
+    assert found[1]["key"] == "dispute:txn_99" and "ORD-99" in found[1]["message"]
+    # a small drift is not a spike; no previous month means no fee comparison
+    small = [_line(20 + i, LineType.CHARGE, "100.00", "2.10") for i in range(5)]
+    assert sch.alerts_from_lines(prev, small, "2026-10") == []
+    assert sch.alerts_from_lines([], cur, "2026-10")[0]["kind"] == "dispute"
+    assert sch.previous_month(date(2026, 1, 15)) == (date(2025, 12, 1), date(2025, 12, 31))
+
+
+def test_schedule_tick_creates_draft_and_alerts_once(app, monkeypatch):
+    a = client_for(app, "Acme BV", "a@acme.test")
+    store = app.state.store
+    import payrecon.hosted.stripe as st
+    monkeypatch.setattr(st, "check_key", lambda key: {"mode": "test", "report_type": st.REPORT_TYPE})
+    assert "Connect Stripe first" in a.post("/settings/schedule", data={"monthly_enabled": "1", "monthly_day": "3"}).text
+    a.post("/settings/stripe", data={"stripe_key": "rk_test_abc123"})
+    r = a.post("/settings/schedule", data={"monthly_enabled": "1", "monthly_day": "3", "daily_enabled": "1"})
+    assert "Saved." in r.text and store.schedule(1)["monthly_enabled"] and store.schedule(1)["daily_enabled"]
+
+    calls = []
+
+    def fetch(key, start, end):
+        calls.append((start, end))
+        return STRIPE_CSV
+    # day 2: monthly not due yet, daily due
+    done = sch.tick(store, datetime(2026, 10, 2, 9, tzinfo=timezone.utc), fetch)
+    assert done["drafts"] == [] and done["checks"] == [(1, 1)] and done["errors"] == []   # the fixture has one dispute
+    # day 3: monthly due; daily already ran on day 2 but day 3 is a new day
+    done = sch.tick(store, datetime(2026, 10, 3, 9, tzinfo=timezone.utc), fetch)
+    assert len(done["drafts"]) == 1 and done["checks"] == [(1, 0)]
+    draft_id = done["drafts"][0]
+    # same day again: nothing is repeated
+    assert sch.tick(store, datetime(2026, 10, 3, 18, tzinfo=timezone.utc), fetch) == {"drafts": [], "checks": [], "errors": []}
+    meta = store.run_meta(1, draft_id)
+    assert meta["draft"] and meta["period"] == "2026-09" and meta["created"]
+    page = a.get("/").text
+    assert "Draft for 2026-09" in page and "New dispute" in page and "Stripe report for 2026-09 is in" in page
+    assert draft_id not in page.split("<h2>Runs</h2>")[-1] if "<h2>Runs</h2>" in page else True
+    # complete the draft with bank + ledger from a synthetic month (periods differ, so the result is just a run)
+    from payrecon.synth import generate
+    import tempfile
+    from pathlib import Path
+    with tempfile.TemporaryDirectory() as d:
+        generate(3, d)
+        files = [("files", (n, (Path(d) / n).read_bytes())) for n in ("bank_camt053.xml", "exact_transactionlines.json")]
+        r = a.post(f"/runs/{draft_id}/complete", data={"as_of": "2026-10-03"}, files=files, follow_redirects=False)
+    assert r.status_code == 303
+    new_id = r.headers["location"].rsplit("/", 1)[1]
+    new = store.run_meta(1, new_id)
+    assert new["completed_from"] == draft_id and sorted(f["kind"] for f in new["files"]) == ["camt053", "exact_json", "stripe"]
+    assert store.run_meta(1, draft_id)["completed_by"] == new_id
+    page = a.get("/").text
+    assert "Draft for 2026-09" not in page and "Stripe report for 2026-09 is in" not in page   # draft gone, its alert seen
+    # alerts can be marked seen; failing fetch is logged, not fatal
+    aid = store.alerts(1)[0]["id"]
+    a.post(f"/alerts/{aid}/seen", follow_redirects=False)
+    assert store.alerts(1) == []
+    def boom(key, start, end):
+        raise RuntimeError("stripe down")
+    done = sch.tick(store, datetime(2026, 10, 4, 9, tzinfo=timezone.utc), boom)
+    assert done["errors"] == [(1, "stripe down")] and any(e["action"] == "schedule_failed" for e in store.audit_entries(1))
+    # on-demand check button
+    monkeypatch.setattr(st, "fetch_report", fetch)
+    assert "Checked Stripe: 0 new" in a.post("/checks/run").text

@@ -1,0 +1,150 @@
+"""Scheduled runs and alerts (roadmap 6.6).
+
+Two jobs per tenant, both driven by the Stripe connector (other PSPs and the bank follow with their connectors):
+
+- monthly draft: on the tenant's chosen day, pull last month's Stripe report and store it as a *draft* run.
+  A draft is a run without bank statement and ledger; the user completes it by uploading those two files,
+  which creates the real run from the stored report plus the uploads. The draft itself books nothing.
+- daily check: pull the month-to-date report and compare it with the previous month. Alerts are raised for
+  a fee-rate jump, new disputes, and balance movements that are neither sales, refunds, disputes nor fees
+  (reserves, adjustments). Each alert is raised once (keyed), listed on the workspace page, and marked seen.
+
+The scheduler is one thread in the web process ticking every few minutes. It is idempotent per tenant and
+day, so two instances or a restart cannot double-run. Alerts are in-app only until email exists.
+"""
+from __future__ import annotations
+
+import calendar
+import json
+import tempfile
+import threading
+import time
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
+from pathlib import Path
+
+from ..models import LineType
+from ..parsers import parse_stripe
+
+FEE_JUMP_RELATIVE = Decimal("0.20")      # +20% on the effective fee rate ...
+FEE_JUMP_ABSOLUTE = Decimal("0.002")     # ... and at least 0.2 percentage points
+Z = Decimal("0.00")
+
+
+def month_bounds(d: date) -> tuple[date, date]:
+    return d.replace(day=1), d.replace(day=calendar.monthrange(d.year, d.month)[1])
+
+
+def previous_month(d: date) -> tuple[date, date]:
+    first = d.replace(day=1)
+    last_prev = first - timedelta(days=1)
+    return month_bounds(last_prev)
+
+
+def fee_rate(lines) -> Decimal | None:
+    charges = [l for l in lines if l.type == LineType.CHARGE and l.gross > 0]
+    gross = sum((l.gross for l in charges), Z)
+    if gross == 0:
+        return None
+    return (sum((l.fee for l in charges), Z) / gross).quantize(Decimal("0.0001"))
+
+
+def alerts_from_lines(prev_lines, cur_lines, period: str) -> list[dict]:
+    """Pure: the alerts a month-to-date report warrants against the previous month. Each has a stable key."""
+    out = []
+    prev_rate, cur_rate = fee_rate(prev_lines), fee_rate(cur_lines)
+    if prev_rate and cur_rate and cur_rate - prev_rate >= FEE_JUMP_ABSOLUTE \
+            and (cur_rate - prev_rate) / prev_rate >= FEE_JUMP_RELATIVE:
+        out.append({"kind": "fee_spike", "key": f"fee:{period}",
+                    "message": f"Stripe's effective fee rate is {cur_rate * 100:.2f}% this month against "
+                               f"{prev_rate * 100:.2f}% last month.",
+                    "data": {"previous": str(prev_rate), "current": str(cur_rate)}})
+    for l in cur_lines:
+        if l.type in (LineType.CHARGEBACK, LineType.CHARGEBACK_FEE):
+            out.append({"kind": "dispute", "key": f"dispute:{l.line_id}",
+                        "message": f"New dispute: {l.merchant_reference or l.psp_reference} for {abs(l.gross):.2f} "
+                                   f"{l.currency} on {l.event_date:%-d %b}.",
+                        "data": {"line": l.line_id, "order": l.merchant_reference, "amount": str(l.gross)}})
+        elif l.type in (LineType.ADJUSTMENT, LineType.RESERVE, LineType.BALANCE_TRANSFER) and l.net != 0:
+            out.append({"kind": "balance_movement", "key": f"move:{l.line_id}",
+                        "message": f"Balance movement that is not a sale, refund, dispute or fee: {l.net:.2f} "
+                                   f"{l.currency} on {l.event_date:%-d %b} ({l.type.value}). Check for a reserve.",
+                        "data": {"line": l.line_id, "amount": str(l.net), "type": l.type.value}})
+    return out
+
+
+def parse_stripe_bytes(data: bytes):
+    with tempfile.TemporaryDirectory() as d:
+        p = Path(d) / "stripe.csv"
+        p.write_bytes(data)
+        return parse_stripe(p)
+
+
+def daily_check(store, tenant_id: int, today: date, fetch) -> list[dict]:
+    """Pull month-to-date and last month, raise new alerts. `fetch(key, start, end) -> bytes`."""
+    conn = store.connector(tenant_id, "stripe")
+    if not conn:
+        return []
+    key = conn[0]
+    ps, pe = previous_month(today)
+    cs, _ = month_bounds(today)
+    prev_lines, _ = parse_stripe_bytes(fetch(key, ps, pe))
+    cur_lines, _ = parse_stripe_bytes(fetch(key, cs, today))
+    found = alerts_from_lines(prev_lines, cur_lines, f"{today:%Y-%m}")
+    return [a for a in found if store.add_alert(tenant_id, a)]
+
+
+def monthly_draft(store, tenant_id: int, today: date, fetch) -> dict | None:
+    """Create last month's draft run from the Stripe report, once per period."""
+    conn = store.connector(tenant_id, "stripe")
+    if not conn:
+        return None
+    ps, pe = previous_month(today)
+    period = f"{ps:%Y-%m}"
+    if any(r["period"] == period for r in store.list_runs(tenant_id, limit=500)):
+        return None
+    data = fetch(conn[0], ps, today)
+    meta = store.create_run(tenant_id, store.owner_id(tenant_id), period, today.isoformat(), [(f"stripe_{period}.csv", data)],
+                            {"draft": True, "source": "schedule"})
+    store.add_alert(tenant_id, {"kind": "draft_ready", "key": f"draft:{period}", "run_id": meta["id"],
+                                "message": f"The Stripe report for {period} is in. Upload the bank statement and the "
+                                           f"ledger export to complete the reconciliation.", "data": {"period": period}})
+    return meta
+
+
+def tick(store, now: datetime | None = None, fetch=None) -> dict:
+    """One scheduler pass over all tenants. Returns what it did, for logs and tests."""
+    from .stripe import fetch_report
+    fetch = fetch or fetch_report
+    now = now or datetime.now(timezone.utc)
+    today = now.date()
+    done = {"drafts": [], "checks": [], "errors": []}
+    for sch in store.schedules_due(today):
+        tid = sch["tenant_id"]
+        try:
+            if sch["monthly_due"]:
+                meta = monthly_draft(store, tid, today, fetch)
+                store.mark_schedule(tid, monthly_period=f"{previous_month(today)[0]:%Y-%m}")
+                if meta:
+                    done["drafts"].append(meta["id"])
+            if sch["daily_due"]:
+                new = daily_check(store, tid, today, fetch)
+                store.mark_schedule(tid, daily_date=today.isoformat())
+                done["checks"].append((tid, len(new)))
+        except Exception as e:  # noqa: BLE001 - one tenant's failure must not stop the others
+            done["errors"].append((tid, str(e)))
+            store.log(tid, None, "schedule_failed", {"error": str(e)}, ok=False)
+    return done
+
+
+def start_scheduler(store, interval_seconds: int = 600) -> threading.Thread:
+    def loop():
+        while True:
+            try:
+                tick(store)
+            except Exception as e:  # noqa: BLE001
+                print(f"scheduler: {e}", flush=True)
+            time.sleep(interval_seconds)
+    t = threading.Thread(target=loop, name="payrecon-scheduler", daemon=True)
+    t.start()
+    return t
