@@ -164,3 +164,12 @@ def test_wrong_secret_cannot_read_tenant_data(tmp_path):
         app2.state.store.get_blob(1, run_id, "breaks.json")
     with pytest.raises(RuntimeError):
         create_hosted_app(f"sqlite:///{tmp_path}/t2.db", "")
+
+
+def test_security_headers(app):
+    a = client_for(app, "Acme BV", "a@acme.test")
+    h = a.get("/").headers
+    assert h["x-frame-options"] == "DENY" and h["x-content-type-options"] == "nosniff" and h["cache-control"] == "no-store"
+    assert "strict-transport-security" not in h
+    h = a.get("/", headers={"x-forwarded-proto": "https"}).headers
+    assert h["strict-transport-security"].startswith("max-age=")

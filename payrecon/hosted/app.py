@@ -279,13 +279,21 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
 
     @app.middleware("http")
     async def same_origin_posts(request: Request, call_next):
-        """CSRF: a state-changing request must come from this site (SameSite=Lax cookie plus an Origin check)."""
+        """CSRF: a state-changing request must come from this site (SameSite=Lax cookie plus an Origin check).
+        Also the response headers a hosting proxy does not add for us."""
         if request.method == "POST":
             origin = request.headers.get("origin") or request.headers.get("referer") or ""
             host = request.headers.get("x-forwarded-host") or request.headers.get("host") or ""
             if origin and host and host not in origin:
                 return Response("cross-site request refused", status_code=403)
-        return await call_next(request)
+        resp = await call_next(request)
+        resp.headers["X-Content-Type-Options"] = "nosniff"
+        resp.headers["X-Frame-Options"] = "DENY"
+        resp.headers["Referrer-Policy"] = "no-referrer"
+        resp.headers["Cache-Control"] = "no-store"
+        if request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https":
+            resp.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+        return resp
 
     def review_context(tenant_id: int, run_id: str) -> dict:
         meta = store.run_meta(tenant_id, run_id)

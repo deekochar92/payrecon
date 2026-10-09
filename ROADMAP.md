@@ -53,7 +53,8 @@ Owner decision 2026-10-09: build the product end to end ahead of the Phase 5/6 g
 
 - [ ] 6.1 Hosted multi-tenant version: accounts, tenant isolation, encrypted storage, audit log
   - [x] `payrecon/hosted/`: sign-up/login (scrypt, server-side sessions), one tenant per company, runs and blobs scoped by tenant, per-tenant Fernet data key wrapped by `PAYRECON_SECRET`, audit table, settings screen for the chart of accounts, `Dockerfile` + `render.yaml`; tests in `tests/test_hosted.py` (isolation, encryption at rest, wrong-secret refusal, CSRF origin check)
-  - [ ] owner creates the Render blueprint from the repo and backs up `PAYRECON_SECRET`; then invite a second user to a tenant (user management is still sign-up only: no invites, no password reset, no email yet)
+  - [x] owner created the Render blueprint: live at https://payrecon-ot7p.onrender.com (2026-10-09; first deploy raced the database, fixed by waiting at startup). Owner to confirm `PAYRECON_SECRET` is backed up.
+  - [ ] user management: invitations, password reset, email (sign-up only today: one user per workspace)
 - [ ] 6.2 API connectors: Stripe Reporting API, Mollie Settlements API, Adyen report download
   - [x] Stripe: restricted key stored encrypted per tenant (Settings), report pulled for the period at run time (`payrecon/hosted/stripe.py`)
   - [ ] Mollie (needs the live settlement export first, see 1.5), Adyen report download
