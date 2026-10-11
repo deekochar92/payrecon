@@ -228,6 +228,12 @@ def bank_entry_lines(client: Exact, division: int, start: date, end: date) -> li
     return client.get(f"{division}/financialtransaction/BankEntryLines", {"$filter": flt, "$select": BANK_FIELDS, "$top": PAGE})
 
 
+def latest_bank_entry_date(client: Exact, division: int) -> date | None:
+    """The date of the newest bank entry line in the administration, so an empty month can say where the data ends."""
+    rows = client.get(f"{division}/financialtransaction/BankEntryLines", {"$select": "Date", "$orderby": "Date desc", "$top": 1})
+    return _odata_date(rows[0]["Date"]) if rows and rows[0].get("Date") else None
+
+
 def _odata_date(v) -> date:
     if isinstance(v, str) and v.startswith("/Date("):
         return datetime.fromtimestamp(int(v[6:-2].split("+")[0]) / 1000, tz=timezone.utc).date()

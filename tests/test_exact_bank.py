@@ -89,7 +89,16 @@ def test_run_with_bank_from_exact(tmp_path, monkeypatch):
     assert store.run_meta(1, r2.headers["location"].rsplit("/", 1)[1])["stats"] == meta["stats"]
     # no entries: explained
     monkeypatch.setattr(ex.urllib.request, "urlopen", lambda req, timeout=0: io.BytesIO(b'{"d":{"results":[]}}'))
-    assert "no bank entries in Exact Online for 2026-07" in c.post("/runs", data={"period": "2026-07", "as_of": "2026-08-07", "exact_bank_fetch": "1"}, files=files).text
+    text = c.post("/runs", data={"period": "2026-07", "as_of": "2026-08-07", "exact_bank_fetch": "1"}, files=files).text
+    assert "no bank entries in Exact Online for 2026-07" in text and "no bank entries at all" in text
+    # ... and says where the administration's bank data ends
+    def urlopen_latest(req, timeout=0):
+        if "top=1" in req.full_url and "orderby" in req.full_url:
+            return io.BytesIO(b'{"d":{"results":[{"Date":"/Date(1748736000000)/"}]}}')   # 2025-06-01
+        return io.BytesIO(b'{"d":{"results":[]}}')
+    monkeypatch.setattr(ex.urllib.request, "urlopen", urlopen_latest)
+    assert "newest bank entry in this administration is dated 1 Jun 2025" in c.post(
+        "/runs", data={"period": "2026-07", "as_of": "2026-08-07", "exact_bank_fetch": "1"}, files=files).text
 
 
 def test_automatic_month_from_schedule(tmp_path, monkeypatch):

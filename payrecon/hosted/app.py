@@ -1596,7 +1596,14 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
         start, end = _period(period)
         rows = ex.bank_entry_lines(client, int(settings["division"]), start, end)
         if not rows:
-            raise ex.ExactError(f"no bank entries in Exact Online for {period}: import the bank statement there first, or upload the camt.053")
+            try:
+                latest = ex.latest_bank_entry_date(client, int(settings["division"]))
+            except ex.ExactError:
+                latest = None
+            where = (f"the newest bank entry in this administration is dated {latest:%-d %b %Y}" if latest
+                     else "this administration has no bank entries at all")
+            raise ex.ExactError(f"no bank entries in Exact Online for {period} ({where}): import the bank statement there "
+                                f"first, or upload the camt.053")
         return (f"bank_exact_{period}.xml", ex.bank_camt(rows, start, end, int(settings["division"])))
 
     def exact_sources(tenant_id: int, period: str) -> list[tuple[str, bytes]]:
