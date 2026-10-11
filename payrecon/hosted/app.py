@@ -832,9 +832,27 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
                 "closure": closure, "closed": bool(closure and closure["run_id"] == run_id), "closable": closable,
                 "undecided": undecided, "psp_names": {"stripe": "Stripe", "mollie": "Mollie", "adyen": "Adyen"}}
 
+    def onboarding_for(user, all_runs: list[dict]) -> dict | None:
+        from . import onboarding as ob
+        if store.policy(user.tenant_id).get("onboarding_dismissed"):
+            return None
+        tenant = store.tenant(user.tenant_id)
+        items = ob.steps({"config_saved": tenant.config_json not in ("", "{}"),
+                          "stripe": store.connector(user.tenant_id, "stripe") is not None,
+                          "adyen": store.connector(user.tenant_id, "adyen") is not None,
+                          "exact": store.connector(user.tenant_id, "exact") is not None, "exact_available": ex.configured(),
+                          "synthetic_runs": sum(1 for r in all_runs if "synthetic_seed" in r),
+                          "real_runs": sum(1 for r in all_runs if "synthetic_seed" not in r and not r.get("draft")),
+                          "members": len([m for m in store.members(user.tenant_id) if m.get("id")]),
+                          "pending_invites": len([m for m in store.members(user.tenant_id) if m.get("pending")])})
+        if ob.finished(items):
+            return None
+        return {"steps": items, "next": ob.next_step(items), "done": sum(1 for i in items if i["done"])}
+
     def dashboard(request: Request, user, **ctx) -> HTMLResponse:
         all_runs = store.list_runs(user.tenant_id)
         return page(request, "hosted_index.html", period=_last_month(), as_of=date.today().isoformat(),
+                    onboarding=onboarding_for(user, all_runs),
                     runs=[r for r in all_runs if not r.get("draft")],
                     drafts=[r for r in all_runs if r.get("draft") and not r.get("completed_by")],
                     alerts=store.alerts(user.tenant_id), tenant=store.tenant(user.tenant_id), closed=store.closures(user.tenant_id),
@@ -983,12 +1001,18 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
         n = store.end_other_sessions(u, request.cookies.get(COOKIE, ""))
         return account_page(request, u, notice=f"Signed out {n} other session(s).")
 
+    @app.post("/onboarding/dismiss")
+    def onboarding_dismiss(request: Request):
+        u = owner(request)
+        store.save_policy(u.tenant_id, u, {**store.policy(u.tenant_id), "onboarding_dismissed": True})
+        return RedirectResponse("/", status_code=303)
+
     @app.post("/settings/policy")
     def settings_policy(request: Request, require_2fa: str = Form("")):
         u = owner(request)
         if require_2fa and not store.totp_enabled(u.id):
             return settings_page(request, u, error="Enable two-factor authentication on your own account first (Account).")
-        store.save_policy(u.tenant_id, u, {"require_2fa": bool(require_2fa)})
+        store.save_policy(u.tenant_id, u, {**store.policy(u.tenant_id), "require_2fa": bool(require_2fa)})
         return settings_page(request, u, saved=True)
 
     # ---- password reset (LEA-74)

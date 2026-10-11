@@ -6,6 +6,15 @@
 
 {% if error %}<div class="error">{{ error }}</div>{% endif %}
 {% if notice %}<p class="ok">{{ notice }}</p>{% endif %}
+{% if onboarding %}
+<div class="card" style="background:var(--card);border-radius:12px;padding:16px 18px;margin:12px 0" id="onboarding">
+  <b>Getting started</b> <span class="muted">· {{ onboarding.done }} of {{ onboarding.steps | length }} done{% if onboarding.next %} · next: <a href="{{ onboarding.next.href or '#' }}">{{ onboarding.next.title }}</a>{% endif %}</span>
+  <ol style="margin:10px 0 0;padding-left:22px">
+  {% for s in onboarding.steps %}<li style="margin:6px 0;{% if s.done %}color:var(--muted){% endif %}">{% if s.done %}✓ {% endif %}{% if s.href and not s.done %}<a href="{{ s.href }}"><b>{{ s.title }}</b></a>{% else %}<b>{{ s.title }}</b>{% endif %}{% if not s.done %}<div class="muted" style="font-size:12px">{{ s.text }}</div>{% endif %}</li>{% endfor %}
+  </ol>
+  {% if user.role == 'owner' %}<form method="post" action="/onboarding/dismiss" style="margin:8px 0 0"><button class="secondary" style="margin:0;padding:3px 8px;font-size:12px">Hide this list</button></form>{% endif %}
+</div>
+{% endif %}
 {% if alerts %}
 <h2>Alerts</h2>
 <table><tbody>
@@ -30,7 +39,7 @@
 {% endif %}
 
 <div class="grid">
-<form class="card" method="post" action="/runs" enctype="multipart/form-data">
+<form class="card" method="post" action="/runs" enctype="multipart/form-data" id="reconcile">
   <label for="files">Files (up to one per source: Stripe, Mollie, Adyen, camt.053, ledger, or one anonymised bundle)</label>
   <input id="files" type="file" name="files" multiple>
   <div class="row">
@@ -44,7 +53,7 @@
   <button type="submit">Reconcile</button>
 </form>
 
-<form class="card" method="post" action="/runs/synthetic">
+<form class="card" method="post" action="/runs/synthetic" id="synthetic">
   <label for="seed">No files at hand? Run a synthetic month with planted breaks</label>
   <input id="seed" type="number" name="seed" value="3" min="0" max="9999">
   <button type="submit" class="secondary">Run synthetic month</button>
