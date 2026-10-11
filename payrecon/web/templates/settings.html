@@ -88,7 +88,7 @@
 </form>
 
 <h2>Stripe connection</h2>
-<p class="muted">Create a <b>restricted key</b> in Stripe (Developers > API keys > Create restricted key) with <b>Reports: Write</b> and nothing else, and paste it here. It is stored encrypted under your company's key and used only to run the itemized payout reconciliation report.</p>
+<p class="muted">Create a <b>restricted key</b> in Stripe (Developers > API keys > Create restricted key) with <b>Reporting &gt; Financial Reports: Write</b> and nothing else (not Data &gt; Reports, which is Sigma; leave the Connect column on None), and paste it here. It is stored encrypted under your company's key and used only to run the itemized payout reconciliation report.</p>
 <form class="card" method="post" action="/settings/stripe" style="max-width:560px">
   {% if stripe %}<p>Connected: <b>{{ stripe[1].mode }}</b> mode, report type {{ stripe[1].report_type }}. <button name="remove" value="1" class="secondary">Remove</button></p>{% endif %}
   <label for="stripe_key">{{ 'Replace the key' if stripe else 'Restricted key' }}</label><input id="stripe_key" name="stripe_key" placeholder="rk_live_…" autocomplete="off">
