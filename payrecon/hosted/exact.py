@@ -303,8 +303,9 @@ def journal_entry_body(entry, journal_code: str, break_id: str, gl_ids: dict[str
     Raises ExactError when a GL account of the entry is not in the administration's chart."""
     missing = sorted({l.account for l in entry.lines} - set(gl_ids))
     if missing:
-        raise ExactError(f"GL account(s) {', '.join(missing)} do not exist in this administration: create them in Exact "
-                         f"or change the account under Settings")
+        raise ExactError(f"GL account(s) {', '.join(missing)} do not exist in this administration: create them in Exact, "
+                         f"or change the account under Settings and start a new run (a run books with the accounts it was "
+                         f"computed with)")
     d = entry.date or period_end
     lines = []
     for l in entry.lines:
