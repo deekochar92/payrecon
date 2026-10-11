@@ -143,7 +143,7 @@ class Exact:
         return self.get("current/Me", {"$select": "CurrentDivision,FullName,Email,UserName"})[0]
 
     def divisions(self, current: int) -> list[dict]:
-        rows = self.get(f"{current}/system/Divisions", {"$select": "Code,Description,Country,Currency,HID"})
+        rows = self.get(f"{current}/system/Divisions", {"$select": "Code,Description,Country,Currency"})
         return [{"code": int(r["Code"]), "name": r.get("Description") or str(r["Code"]), "country": r.get("Country"),
                  "currency": r.get("Currency")} for r in rows]
 
