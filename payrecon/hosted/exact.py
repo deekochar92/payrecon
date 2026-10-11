@@ -8,6 +8,12 @@ What it does
 - write-back (Linear LEA-69): a confirmed proposed entry is posted as one `generaljournalentry/GeneralJournalEntries`
   in the memorial journal, lines by GL account guid, the break id in every line's Notes. Exact answers with
   EntryID and EntryNumber, which the workspace records per break so nothing is ever booked twice.
+- bank lines (Linear LEA-61, step 1): the period's `financialtransaction/BankEntryLines`, one bank movement per
+  entry (the lines of one entry are the offsets of one statement line, so the bank-side amount is minus their
+  sum), written as a minimal camt.053 so the existing bank parser, aliases and L1 matching apply unchanged.
+  Assumptions to verify on the first real administration: AmountDC of an offset line is negative for money
+  received; AccountName carries the relation (counterparty) when the line is booked on one, Description the
+  statement text otherwise.
 - ledger for a period: transaction lines on the clearing accounts in the period, then the *whole* entries
   those lines belong to (the engine categorises a clearing line by its offset lines), plus one synthetic
   opening line per clearing account from `financial/ReportingBalance`. Written in the OData shape
@@ -29,6 +35,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 
 COUNTRIES = {"nl": "https://start.exactonline.nl", "be": "https://start.exactonline.be",
              "de": "https://start.exactonline.de", "uk": "https://start.exactonline.co.uk",
@@ -201,6 +208,68 @@ class Exact:
         flt = (f"GLAccountCode eq '{account}' and (ReportingYear lt {y} or (ReportingYear eq {y} and ReportingPeriod lt {m}))")
         rows = self.get(f"{division}/financial/ReportingBalance", {"$filter": flt, "$select": "Amount,ReportingYear,ReportingPeriod"})
         return round(sum(float(r.get("Amount") or 0) for r in rows), 2)
+
+
+BANK_FIELDS = "ID,EntryID,EntryNumber,Date,AmountDC,Description,AccountName,OurRef,GLAccountCode,Document"
+
+
+def bank_entry_lines(client: Exact, division: int, start: date, end: date) -> list[dict]:
+    flt = f"Date ge datetime'{start:%Y-%m-%d}T00:00:00' and Date le datetime'{end:%Y-%m-%d}T23:59:59'"
+    return client.get(f"{division}/financialtransaction/BankEntryLines", {"$filter": flt, "$select": BANK_FIELDS, "$top": PAGE})
+
+
+def _odata_date(v) -> date:
+    if isinstance(v, str) and v.startswith("/Date("):
+        return datetime.fromtimestamp(int(v[6:-2].split("+")[0]) / 1000, tz=timezone.utc).date()
+    return date.fromisoformat(str(v)[:10])
+
+
+def bank_camt(rows: list[dict], start: date, end: date, division: int = 0) -> bytes:
+    """One camt.053 entry per bank entry (EntryID): amount = -(sum of the offset lines), name and text from the
+    first line. Booked status only; no balances (the parser does not read them, the proof uses the ledger)."""
+    from xml.sax.saxutils import escape
+    by_entry: dict[str, list[dict]] = {}
+    for r in rows:
+        by_entry.setdefault(str(r.get("EntryID") or r.get("ID")), []).append(r)
+    ntries = []
+    for eid, ls in sorted(by_entry.items(), key=lambda kv: (_odata_date(kv[1][0]["Date"]), str(kv[1][0].get("EntryNumber") or ""))):
+        amount = -sum(Decimal(str(l.get("AmountDC") or 0)) for l in ls)
+        amount = amount.quantize(Decimal("0.01"))
+        if amount == 0:
+            continue
+        first = ls[0]
+        d = _odata_date(first["Date"])
+        name = (first.get("AccountName") or "").strip()
+        text = " ".join(str(l.get("Description") or "").strip() for l in ls if l.get("Description")).strip()
+        ref = str(first.get("EntryNumber") or eid)
+        credit = amount > 0
+        party = "Dbtr" if credit else "Cdtr"
+        ntries.append(f"""   <Ntry>
+    <Amt Ccy="EUR">{abs(amount)}</Amt>
+    <CdtDbtInd>{"CRDT" if credit else "DBIT"}</CdtDbtInd>
+    <Sts>BOOK</Sts>
+    <BookgDt><Dt>{d}</Dt></BookgDt>
+    <AcctSvcrRef>{escape(ref)}</AcctSvcrRef>
+    <NtryDtls><TxDtls>
+     <Refs><EndToEndId>{escape(str(first.get("OurRef") or ""))}</EndToEndId></Refs>
+     <RltdPties><{party}><Nm>{escape(name or text[:70])}</Nm></{party}></RltdPties>
+     <RmtInf><Ustrd>{escape(text)}</Ustrd></RmtInf>
+    </TxDtls></NtryDtls>
+   </Ntry>""")
+    xml = f"""<?xml version="1.0" encoding="UTF-8"?>
+<Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.02">
+ <BkToCstmrStmt>
+  <GrpHdr><MsgId>EXACT{division}-{start:%Y%m%d}</MsgId><CreDtTm>{end}T00:00:00</CreDtTm><AddtlInf>bank entries read from Exact Online, administration {division}</AddtlInf></GrpHdr>
+  <Stmt>
+   <Id>EXACT{division}-{start:%Y%m}</Id>
+   <CreDtTm>{end}T00:00:00</CreDtTm>
+   <Acct><Id><Othr><Id>exact-bank-journal</Id></Othr></Id><Ccy>EUR</Ccy></Acct>
+{chr(10).join(ntries)}
+  </Stmt>
+ </BkToCstmrStmt>
+</Document>
+"""
+    return xml.encode()
 
 
 def ledger_json(client: Exact, division: int, accounts: list[str], start: date, end: date) -> bytes:

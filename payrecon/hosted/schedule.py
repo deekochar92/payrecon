@@ -96,7 +96,8 @@ def daily_check(store, tenant_id: int, today: date, fetch) -> list[dict]:
 
 
 def monthly_draft(store, tenant_id: int, today: date, fetch) -> dict | None:
-    """Create last month's draft run from the Stripe report, once per period."""
+    """Last month's run, once per period. With Exact connected (ledger and bank readable) it is a complete
+    reconciliation with no upload at all (LEA-66); otherwise a draft that waits for the two files."""
     conn = store.connector(tenant_id, "stripe")
     if not conn:
         return None
@@ -104,13 +105,39 @@ def monthly_draft(store, tenant_id: int, today: date, fetch) -> dict | None:
     period = f"{ps:%Y-%m}"
     if any(r["period"] == period for r in store.list_runs(tenant_id, limit=500)):
         return None
-    data = fetch(conn[0], ps, today)
-    meta = store.create_run(tenant_id, store.owner_id(tenant_id), period, today.isoformat(), [(f"stripe_{period}.csv", data)],
+    files = [(f"stripe_{period}.csv", fetch(conn[0], ps, today))]
+    sources = getattr(store, "exact_sources", None)
+    if sources and store.connector(tenant_id, "exact"):
+        try:
+            files += sources(tenant_id, period)
+        except Exception as e:  # noqa: BLE001 - fall back to a draft, say why
+            store.log(tenant_id, None, "exact_auto_failed", {"period": period, "error": str(e)}, ok=False)
+        else:
+            meta = store.create_run(tenant_id, store.owner_id(tenant_id), period, today.isoformat(), files,
+                                    {"source": "schedule", "automatic": True})
+            st = meta["stats"]
+            store.add_alert(tenant_id, {"kind": "month_ready", "key": f"month:{period}", "run_id": meta["id"],
+                                        "message": f"{period} is reconciled from Stripe and Exact Online: {st['breaks']} break(s) to review, "
+                                                   f"{st['unexplained']} unexplained.", "data": {"period": period}})
+            missing_payout_alerts(store, tenant_id, meta["id"])
+            return meta
+    meta = store.create_run(tenant_id, store.owner_id(tenant_id), period, today.isoformat(), files,
                             {"draft": True, "source": "schedule"})
     store.add_alert(tenant_id, {"kind": "draft_ready", "key": f"draft:{period}", "run_id": meta["id"],
                                 "message": f"The Stripe report for {period} is in. Upload the bank statement and the "
                                            f"ledger export to complete the reconciliation.", "data": {"period": period}})
     return meta
+
+
+def missing_payout_alerts(store, tenant_id: int, run_id: str) -> int:
+    """One alert per payout the bank has not received (needs bank data, so only on complete runs)."""
+    doc = json.loads(store.get_blob(tenant_id, run_id, "breaks.json") or b'{"breaks":[]}')
+    n = 0
+    for b in doc["breaks"]:
+        if b["class"] == "missing_payout":
+            n += store.add_alert(tenant_id, {"kind": "missing_payout", "key": f"missing:{b['psp']}:{b['key']}", "run_id": run_id,
+                                             "message": b["explanation"], "data": {"payout": b["key"], "amount": b["amount"]}})
+    return n
 
 
 def notify(store, tenant_id: int, messages: list[str]) -> int:
@@ -145,7 +172,9 @@ def tick(store, now: datetime | None = None, fetch=None) -> dict:
                 store.mark_schedule(tid, monthly_period=f"{previous_month(today)[0]:%Y-%m}")
                 if meta:
                     done["drafts"].append(meta["id"])
-                    messages.append(f"The Stripe report for {meta['period']} is in: complete the draft with the bank statement and ledger.")
+                    messages.append(f"{meta['period']} is reconciled: {meta['stats']['breaks']} break(s) to review."
+                                    if meta.get("automatic") else
+                                    f"The Stripe report for {meta['period']} is in: complete the draft with the bank statement and ledger.")
             if sch["daily_due"]:
                 new = daily_check(store, tid, today, fetch)
                 store.mark_schedule(tid, daily_date=today.isoformat())

@@ -1075,7 +1075,8 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
     # ---- runs
     @app.post("/runs")
     async def create_run(request: Request, period: str = Form(...), as_of: str = Form(...),
-                         files: list[UploadFile] = File(default=[]), stripe_fetch: str = Form(""), exact_fetch: str = Form("")):
+                         files: list[UploadFile] = File(default=[]), stripe_fetch: str = Form(""), exact_fetch: str = Form(""),
+                         exact_bank_fetch: str = Form("")):
         u = current_user(request)
         if not re.fullmatch(r"\d{4}-\d{2}", period):
             return dashboard(request, u, error="Period must be YYYY-MM.")
@@ -1106,6 +1107,13 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
             except Exception as e:   # noqa: BLE001
                 store.log(u.tenant_id, u.id, "exact_ledger_failed", {"period": period, "error": str(e)}, ok=False)
                 return dashboard(request, u, error=f"Exact Online ledger failed: {e}")
+        if exact_bank_fetch:
+            try:
+                saved.append(exact_bank(u.tenant_id, period))
+                store.log(u.tenant_id, u.id, "exact_bank_fetched", {"period": period})
+            except Exception as e:   # noqa: BLE001
+                store.log(u.tenant_id, u.id, "exact_bank_failed", {"period": period, "error": str(e)}, ok=False)
+                return dashboard(request, u, error=f"Exact Online bank entries failed: {e}")
         if not saved:
             return dashboard(request, u, error="Choose at least one file.")
         try:
@@ -1134,14 +1142,20 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
 
     @app.post("/runs/{run_id}/complete")
     async def complete_draft(request: Request, run_id: str, as_of: str = Form(...),
-                             files: list[UploadFile] = File(default=[]), exact_fetch: str = Form("")):
+                             files: list[UploadFile] = File(default=[]), exact_fetch: str = Form(""), exact_bank_fetch: str = Form("")):
         u = current_user(request)
         saved = []
+        period = store.run_meta(u.tenant_id, run_id)["period"]
         if exact_fetch:
             try:
-                saved.append(exact_ledger(u.tenant_id, store.run_meta(u.tenant_id, run_id)["period"]))
+                saved.append(exact_ledger(u.tenant_id, period))
             except Exception as e:   # noqa: BLE001
                 return dashboard(request, u, error=f"Exact Online ledger failed: {e}")
+        if exact_bank_fetch:
+            try:
+                saved.append(exact_bank(u.tenant_id, period))
+            except Exception as e:   # noqa: BLE001
+                return dashboard(request, u, error=f"Exact Online bank entries failed: {e}")
         for f in files:
             if f.filename:
                 data = await f.read()
@@ -1149,7 +1163,7 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
                     return dashboard(request, u, error=f"{f.filename} is larger than 25 MB.")
                 saved.append((SAFE_NAME.sub("_", Path(f.filename).name) or "file", data))
         if not saved:
-            return dashboard(request, u, error="Upload the bank statement (and the ledger export, unless Exact is connected) to complete the draft.")
+            return dashboard(request, u, error="Upload the bank statement and the ledger export (or read them from Exact Online) to complete the draft.")
         try:
             meta = store.complete_draft(u.tenant_id, u.id, run_id, saved, as_of)
         except ValueError as e:
@@ -1419,6 +1433,21 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
         start, end = _period(period)
         return (f"exact_{period}.json", ex.ledger_json(client, int(settings["division"]),
                                                          sorted(set(cfg.clearing_accounts.values())), start, end))
+
+    def exact_bank(tenant_id: int, period: str) -> tuple[str, bytes]:
+        client, settings = exact_client(tenant_id)
+        if not client or not settings.get("division"):
+            raise ex.ExactError("Exact Online is not connected (Settings).")
+        start, end = _period(period)
+        rows = ex.bank_entry_lines(client, int(settings["division"]), start, end)
+        if not rows:
+            raise ex.ExactError(f"no bank entries in Exact Online for {period}: import the bank statement there first, or upload the camt.053")
+        return (f"bank_exact_{period}.xml", ex.bank_camt(rows, start, end, int(settings["division"])))
+
+    def exact_sources(tenant_id: int, period: str) -> list[tuple[str, bytes]]:
+        """Ledger and bank from Exact for the scheduler's automatic month (LEA-66)."""
+        return [exact_ledger(tenant_id, period), exact_bank(tenant_id, period)]
+    store.exact_sources = exact_sources
 
     @app.get("/connect/exact")
     def connect_exact(request: Request):
