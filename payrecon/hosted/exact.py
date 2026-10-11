@@ -180,7 +180,7 @@ class Exact:
         r = self.post(f"{division}/generaljournalentry/GeneralJournalEntries", body)
         if isinstance(r, list):
             r = r[0] if r else {}
-        return {"entry_id": r.get("EntryID"), "entry_number": r.get("EntryNumber")}
+        return {"entry_id": r.get("EntryID"), "entry_number": r.get("EntryNumber"), "status": r.get("Status")}
 
     # ---- ledger
     def _lines(self, division: int, flt: str) -> list[dict]:
@@ -313,7 +313,8 @@ def ledger_json(client: Exact, division: int, accounts: list[str], start: date, 
     return json.dumps({"d": {"results": rows}}, indent=1).encode()
 
 
-def journal_entry_body(entry, journal_code: str, break_id: str, gl_ids: dict[str, str], period_end: date) -> dict:
+def journal_entry_body(entry, journal_code: str, break_id: str, gl_ids: dict[str, str], period_end: date,
+                       processed: bool = False) -> dict:
     """The GeneralJournalEntries payload for one ProposedEntry. Amounts: debit positive, credit negative
     (AmountFC, the sign convention of Exact's own AmountDC); every line carries the break id in Notes.
     Raises ExactError when a GL account of the entry is not in the administration's chart."""
@@ -329,8 +330,11 @@ def journal_entry_body(entry, journal_code: str, break_id: str, gl_ids: dict[str
         lines.append({"GLAccount": gl_ids[l.account], "AmountFC": float(amount), "Date": f"{d:%Y-%m-%d}T00:00:00",
                       "Description": (l.description or entry.description)[:60],
                       "Notes": f"payrecon {break_id}" + (f" ref:{entry.reference}" if entry.reference else "")})
-    return {"JournalCode": journal_code, "FinancialYear": d.year, "FinancialPeriod": d.month,
+    body = {"JournalCode": journal_code, "FinancialYear": d.year, "FinancialPeriod": d.month,
             "GeneralJournalEntryLines": lines}
+    if processed:               # ask Exact to create the entry as processed (Status 50) instead of open (20)
+        body["Status"] = 50
+    return body
 
 
 def new_state() -> str:

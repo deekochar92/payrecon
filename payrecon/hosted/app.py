@@ -1385,23 +1385,28 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
         res, cfg = store.result_of(u.tenant_id, run_id)
         decs, booked = store.decisions(run_id), store.bookings(u.tenant_id, run_id)
         todo = [(bid, b) for bid, b in entries_to_book(res, decs, confirmed_only=True) if bid not in booked]
-        done, error = 0, None
+        done, error, statuses = 0, None, set()
         for bid, b in todo:
             try:
-                body = ex.journal_entry_body(b.entry, cfg.memorial_journal, bid, gl_ids, res.period_end)
+                body = ex.journal_entry_body(b.entry, cfg.memorial_journal, bid, gl_ids, res.period_end,
+                                             processed=bool(settings.get("process_on_book")))
                 result = client.book_entry(division, body)
             except ex.ExactError as e:
                 store.log(u.tenant_id, u.id, "booking_failed", {"run": run_id, "break": bid, "error": str(e)}, ok=False)
                 error = f"Stopped at break {bid.split(':')[0]}: {e}. {done} entr{'y was' if done == 1 else 'ies were'} booked before it."
                 break
             store.record_booking(u.tenant_id, u.id, run_id, bid, "exact", division, result)
+            statuses.add(result.get("status"))
             done += 1
         ctx = review_context(u.tenant_id, run_id)
         if error:
             return page(request, "run.html", **ctx, error=error)
+        names = {5: "rejected", 20: "open", 50: "processed"}
+        seen = ", ".join(sorted(names.get(x, f"status {x}") for x in statuses if x is not None)) or "not reported"
         return page(request, "run.html", **ctx, notice=f"Booked {done} entr{'y' if done == 1 else 'ies'} in Exact Online "
-                                                       f"(journal {cfg.memorial_journal}, administration {division}) as open "
-                                                       f"bookings: process them in Exact to finalise, then re-check the proof.")
+                                                       f"(journal {cfg.memorial_journal}, administration {division}); Exact "
+                                                       f"reports them as {seen}. Open bookings are processed in Exact; "
+                                                       f"then re-check the proof.")
 
     @app.get("/runs/{run_id}/inputs/{name}")
     def download_input(request: Request, run_id: str, name: str):
@@ -1656,7 +1661,8 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
         return resp
 
     @app.post("/settings/exact")
-    def settings_exact(request: Request, division: str = Form(""), remove: str = Form(""), refresh_accounts: str = Form("")):
+    def settings_exact(request: Request, division: str = Form(""), remove: str = Form(""), refresh_accounts: str = Form(""),
+                       process_on_book: str = Form("")):
         u = owner(request)
         if remove:
             store.set_connector(u.tenant_id, u.id, "exact", None, {})
@@ -1664,6 +1670,7 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
         client, settings = exact_client(u.tenant_id)
         if not client:
             return settings_page(request, u, error="Exact Online is not connected.")
+        settings["process_on_book"] = bool(process_on_book)
         if division:
             if int(division) not in {d["code"] for d in settings.get("divisions", [])}:
                 return settings_page(request, u, error="Unknown administration.")

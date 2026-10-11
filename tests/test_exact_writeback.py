@@ -33,6 +33,8 @@ def test_journal_entry_body():
     l1, l2 = body["GeneralJournalEntryLines"]
     assert l1["GLAccount"].endswith("1105") and l1["AmountFC"] == 60.0 and l2["AmountFC"] == -60.0
     assert l1["Date"] == "2026-08-31T00:00:00" and l1["Notes"] == "payrecon 7:sale_unbooked:stripe:ORD-1005 ref:ORD-1005"
+    assert "Status" not in body
+    assert ex.journal_entry_body(e, "90", "7:x", {a["code"]: a["id"] for a in GL}, date(2026, 8, 31), processed=True)["Status"] == 50
     with pytest.raises(ex.ExactError, match="1150"):
         ex.journal_entry_body(e, "90", "x", {"1105": "g"}, date(2026, 8, 31))
 
@@ -74,7 +76,8 @@ def test_book_confirmed_entries_once(tmp_path, monkeypatch):
     page = c.get(f"/runs/{run_id}").text
     assert "2 confirmed entries not yet booked" in page and "Book 2 confirmed entries" in page
     r = c.post(f"/runs/{run_id}/book")
-    assert "Booked 2 entries in Exact Online (journal 90, administration 777)" in r.text
+    assert "Booked 2 entries in Exact Online (journal 90, administration 777)" in r.text and "not reported" in r.text
+    assert all("Status" not in body for body in posts)
     assert len(posts) == 2
     for body, b in zip(posts, with_entry[:2]):
         assert body["JournalCode"] == "90" and all(l["Notes"].startswith(f"payrecon {b['id']}") for l in body["GeneralJournalEntryLines"])
@@ -139,3 +142,25 @@ def test_without_exact_the_run_page_points_to_settings(tmp_path):
     page = c.get(f"/runs/{run_id}").text
     assert "Connect Exact Online under" in page and "Book in Exact Online" not in page
     assert "not connected" in c.post(f"/runs/{run_id}/book").text
+
+
+def test_process_on_book_setting_asks_exact_for_status_50(tmp_path, monkeypatch):
+    app, c = connected_app(tmp_path, monkeypatch)
+    posts = []
+
+    def urlopen(req, timeout=0):
+        if req.get_method() == "POST":
+            posts.append(json.loads(req.data))
+            return io.BytesIO(json.dumps({"d": {"EntryID": "e-1", "EntryNumber": 26000101, "Status": 50}}).encode())
+        return io.BytesIO(b'{"d":{"results":[]}}')
+    monkeypatch.setattr(ex.urllib.request, "urlopen", urlopen)
+    c.post("/settings/exact", data={"process_on_book": "1"})
+    assert app.state.store.connector(1, "exact")[1]["process_on_book"] is True
+    assert 'name="process_on_book" value="1" checked' in c.get("/settings").text
+    run_id = c.post("/runs/synthetic", data={"seed": "3"}, follow_redirects=False).headers["location"].rsplit("/", 1)[1]
+    b = next(b for b in json.loads(app.state.store.get_blob(1, run_id, "breaks.json"))["breaks"] if b["entry"])
+    c.post(f"/runs/{run_id}/decide", data={"break_id": b["id"], "action": "confirm"})
+    r = c.post(f"/runs/{run_id}/book")
+    assert posts and posts[0]["Status"] == 50 and "Exact reports them as processed" in r.text
+    c.post("/settings/exact", data={})                                        # unticked: back to open bookings
+    assert app.state.store.connector(1, "exact")[1]["process_on_book"] is False

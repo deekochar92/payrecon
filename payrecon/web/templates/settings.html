@@ -65,6 +65,7 @@
   <p>Connected as <b>{{ exact.user }}</b> since {{ exact.connected }}. The ledger for a period is read from the API at run time; no export needed.</p>
   <label for="division">Administration</label>
   <select id="division" name="division">{% for d in exact.divisions %}<option value="{{ d.code }}" {% if d.code == exact.division %}selected{% endif %}>{{ d.name }} ({{ d.code }}{% if d.currency %}, {{ d.currency }}{% endif %})</option>{% endfor %}</select>
+  <label style="display:flex;gap:8px;align-items:center;margin:8px 0"><input type="checkbox" name="process_on_book" value="1" {% if exact.process_on_book %}checked{% endif %} style="min-width:0"> Post booked entries as processed, not as open bookings (asks Exact for status 50; the booking notice says what Exact did)</label>
   <button type="submit">Use this administration</button>
   <button type="submit" name="refresh_accounts" value="1" class="secondary">Load chart of accounts</button>
   <button type="submit" name="remove" value="1" class="secondary">Disconnect</button>
