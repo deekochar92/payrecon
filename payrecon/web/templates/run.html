@@ -29,6 +29,36 @@
 </p>
 {% endif %}
 {{ proof | safe }}
+{% if not demo and context is defined %}
+{% if closed %}<p class="ok">Period {{ run.period }} closed by {{ closure.email }} on {{ closure.closed_at.strftime('%-d %b %Y') }}. Decisions are locked.{% if user.role == 'owner' %} <form method="post" action="{{ base }}/reopen" style="display:inline;margin:0"><button class="secondary" style="margin:0;padding:3px 8px;font-size:12px">Reopen</button></form>{% endif %}</p>
+{% elif closure %}<p class="muted">Period {{ run.period }} was closed with run <a href="/runs/{{ closure.run_id }}">{{ closure.run_id }}</a>; this run is a re-run for reference.</p>
+{% endif %}
+{% if recheck %}
+<h2>Proof against the ledger now</h2>
+<p class="muted">The same month, with the ledger read again from Exact Online just now. After booking the corrections every difference should be 0.00.</p>
+<table><thead><tr><th>PSP</th><th>Expected closing</th><th>Ledger closing</th><th>Difference</th></tr></thead><tbody>
+{% for p in recheck %}<tr><td>{{ psp_names.get(p.psp, p.psp) }}</td><td class="num">€{{ "{:,.2f}".format(p.expected_closing | float) }}</td><td class="num">€{{ "{:,.2f}".format(p.ledger_closing | float) }}</td><td class="num {{ 'ok' if p.difference == 0 else 'bad' }}">€{{ "{:,.2f}".format(p.difference | float) }}</td></tr>{% endfor %}
+</tbody></table>
+{% endif %}
+{% if context %}
+<h2>Last month <span class="muted">· run <a href="/runs/{{ previous.id }}">{{ previous.id }}</a> for {{ previous.period }}{% if context.ok %} · <span class="ok">ties in</span>{% endif %}</span></h2>
+{% if context.opening %}<table><thead><tr><th>PSP</th><th>Closing last month</th><th>Opening this month</th><th></th></tr></thead><tbody>
+{% for o in context.opening %}<tr><td>{{ psp_names.get(o.psp, o.psp) }}</td><td class="num">€{{ "{:,.2f}".format(o.previous_closing | float) }}</td><td class="num">€{{ "{:,.2f}".format(o.opening | float) }}</td><td class="{{ 'ok' if o.ok else 'bad' }}">{{ 'matches' if o.ok else 'differs by €' ~ "{:,.2f}".format(o.difference | float) ~ ': a posting between the two runs, or a different ledger export' }}</td></tr>{% endfor %}
+</tbody></table>{% endif %}
+{% if context.in_transit %}<p class="muted" style="margin-top:10px">Payouts open at the end of last month:</p><table><tbody>
+{% for t in context.in_transit %}<tr><td>{{ psp_names.get(t.psp, t.psp) }} {{ t.payout }}</td><td class="num">€{{ "{:,.2f}".format(t.amount | float) }}</td><td class="muted">{{ t.was.replace('_', ' ') }} last month</td><td class="{{ 'ok' if t.arrived else ('bad' if t.still_open else 'muted') }}">{{ 'arrived this month' if t.arrived else ('still not on the bank statement' if t.still_open else 'not seen in this month\'s data') }}</td></tr>{% endfor %}
+</tbody></table>{% endif %}
+{% if context.carried %}<p class="muted" style="margin-top:10px">{{ context.carried | length }} break(s) below were already raised last month ({{ context.carried | map(attribute='previous_status') | list | join(', ') }}); they are marked <b>also last month</b>.</p>{% endif %}
+{% endif %}
+{% if not closed and not run.draft and user.role == 'owner' %}
+<form method="post" action="{{ base }}/close" class="card" style="max-width:720px">
+  <b>Close {{ run.period }}</b> <span class="muted">· {% if closable %}every break has a decision{% else %}{{ undecided }} break(s) still open{% endif %}</span>
+  <p class="muted" style="margin:6px 0 0">Closing locks this run's decisions, records who closed the month, and makes its closing balance the check for next month's opening.{% if exact_connected %} Re-check the proof against the ledger after booking first.{% endif %}</p>
+  {% if closable %}<button type="submit">Close period</button>{% endif %}
+  {% if exact_connected %}<button type="submit" formaction="{{ base }}/recheck" class="secondary">Re-check against the ledger now</button>{% endif %}
+</form>
+{% endif %}
+{% endif %}
 
 <h2 id="review">Review <span class="muted">· <span data-count="open">{{ summary.open }}</span> open · <span data-count="confirmed">{{ summary.confirmed }}</span> confirmed · <span data-count="changed">{{ summary.changed }}</span> changed · <span data-count="dismissed">{{ summary.dismissed }}</span> dismissed</span></h2>
 <p class="muted">Confirm a break as the engine classified it, change its class when you know better, or dismiss it. Amounts are never edited here; a change only re-labels the break. {% if demo %}In this demo your decisions are kept in your browser only.{% else %}Decisions are saved in this run's folder.{% endif %}</p>
@@ -65,7 +95,7 @@
 <tr id="b{{ loop.index }}-{{ g.cls }}" class="st-{{ st }}" data-break="{{ b.id }}" data-class="{{ b.class }}">
   <td>{{ b.psp | capitalize }}</td>
   <td class="num">€{{ "{:,.2f}".format(b.amount | float) }}</td>
-  <td>{{ b.explanation }}
+  <td>{{ b.explanation }}{% if context and context.carried %}{% for cb in context.carried if cb.id == b.id %} <span class="badge changed" title="last month: {{ cb.previous_status }}">also last month</span>{% endfor %}{% endif %}
     <div class="comments">{% for c in d.get("comments", []) %}<div class="comment">💬 {{ c.text }} <span class="muted">{{ c.at[:16].replace("T", " ") }}</span></div>{% endfor %}</div>
   </td>
   <td class="je">{% if b.entry %}{% for l in b.entry.lines %}{{ "Dr" if l.debit != "0.00" else "Cr" }} {{ l.account }} €{{ l.debit if l.debit != "0.00" else l.credit }}<br>{% endfor %}{% else %}—{% endif %}</td>

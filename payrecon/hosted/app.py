@@ -33,12 +33,13 @@ from ..load import load_files
 from ..models import BREAK_LABELS
 from ..report import ORDER, REPORT_CSS, render_html, render_proof, to_json, write_entries
 from ..review import CLASS_CHOICES, apply_decision, summary
+from .. import periods as pe
 from .. import rules as rl
 from ..synth import generate
 from ..web.app import TEMPLATES
 from . import auth
 from .crypto import Keyring, decrypt, encrypt
-from .db import alerts, audit, blobs, bookings, connectors, connect, decisions, rules, runs, schedules, tenants, tokens, users
+from .db import alerts, audit, blobs, bookings, closures, connectors, connect, decisions, rules, runs, schedules, tenants, tokens, users
 
 SAFE_NAME = re.compile(r"[^A-Za-z0-9._-]+")
 COOKIE = "payrecon_session"
@@ -347,6 +348,81 @@ class Store:
                                                             "new_class": new_class or None, "comment": bool(comment.strip())})
         return d
 
+    # ---- months in context and closing (LEA-56 / LEA-70)
+    def run_json(self, tenant_id: int, run_id: str) -> dict | None:
+        blob = self.get_blob(tenant_id, run_id, "breaks.json")
+        if not blob:
+            return None
+        doc = json.loads(blob)
+        return {"breaks": doc["breaks"], "proofs": doc.get("proofs", []), "arrived_payouts": doc.get("arrived_payouts", []),
+                "decisions": self.decisions(run_id)}
+
+    def previous_run(self, tenant_id: int, period: str) -> dict | None:
+        """Last month's run: the closed one if the period is closed, else the newest completed run for it."""
+        prev = pe.previous_period(period)
+        cl = self.closure(tenant_id, prev)
+        if cl:
+            return self.run_meta(tenant_id, cl["run_id"])
+        for meta in self.list_runs(tenant_id, limit=500):
+            if meta["period"] == prev and not meta.get("draft"):
+                return meta
+        return None
+
+    def closure(self, tenant_id: int, period: str) -> dict | None:
+        with self.engine.begin() as c:
+            row = c.execute(select(closures, users.c.email).join(users, users.c.id == closures.c.closed_by, isouter=True)
+                            .where(closures.c.tenant_id == tenant_id, closures.c.period == period)).first()
+        return {**dict(row._mapping), "data": json.loads(row.data_json)} if row else None
+
+    def closures(self, tenant_id: int) -> dict:
+        with self.engine.begin() as c:
+            rows = c.execute(select(closures.c.period, closures.c.run_id).where(closures.c.tenant_id == tenant_id)).all()
+        return {r.run_id: r.period for r in rows}
+
+    def close_period(self, tenant_id: int, user, run_id: str) -> dict:
+        meta = self.run_meta(tenant_id, run_id)
+        if meta.get("draft"):
+            raise ValueError("a draft cannot be closed")
+        if self.closure(tenant_id, meta["period"]):
+            raise ValueError(f"period {meta['period']} is already closed")
+        doc = self.run_json(tenant_id, run_id)
+        ok, n = pe.can_close(doc["breaks"], doc["decisions"])
+        if not ok:
+            raise ValueError(f"{n} break(s) still need a decision before the period can be closed")
+        data = {"proofs": doc["proofs"], "breaks": len(doc["breaks"]), "booked": len(self.bookings(tenant_id, run_id))}
+        with self.engine.begin() as c:
+            c.execute(insert(closures).values(tenant_id=tenant_id, period=meta["period"], run_id=run_id, closed_at=_now(),
+                                              closed_by=user.id, data_json=json.dumps(data, default=str)))
+            self._audit(c, tenant_id, user.id, "period_closed", {"period": meta["period"], "run": run_id})
+        return meta
+
+    def reopen_period(self, tenant_id: int, user, period: str) -> None:
+        with self.engine.begin() as c:
+            if not c.execute(delete(closures).where(closures.c.tenant_id == tenant_id, closures.c.period == period)).rowcount:
+                raise ValueError("that period is not closed")
+            self._audit(c, tenant_id, user.id, "period_reopened", {"period": period})
+
+    def recheck(self, tenant_id: int, run_id: str, ledger: tuple[str, bytes]) -> list[dict]:
+        """The proof again with a freshly read ledger in place of the stored one (after booking): proofs only, nothing stored."""
+        meta = self.run_meta(tenant_id, run_id)
+        cfg = Config.from_dict(meta.get("config_snapshot") or {})
+        kinds = {f["name"]: f["kind"] for f in meta["files"]}
+        with tempfile.TemporaryDirectory() as d:
+            paths = []
+            for name, data in self.inputs(tenant_id, run_id):
+                if kinds.get(name, "").startswith("exact") or kinds.get(name) == "ledger_csv":
+                    continue
+                p = Path(d) / name
+                p.write_bytes(data)
+                paths.append(p)
+            p = Path(d) / ledger[0]
+            p.write_bytes(ledger[1])
+            paths.append(p)
+            ds, _ = load_files(paths, cfg)
+            start, end = _period(meta["period"])
+            res = reconcile(ds, start, end, date.fromisoformat(meta["as_of"]), cfg)
+        return [p.__dict__ for p in res.proofs]
+
     # ---- rule learning (LEA-71)
     def history(self, tenant_id: int, limit: int = 24) -> list[tuple[str, list[dict], dict]]:
         """(run id, breaks, decisions) of the tenant's completed runs, newest first. Drafts have no breaks."""
@@ -631,17 +707,25 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
         booked = store.bookings(tenant_id, run_id)
         bookable = [b["id"] for b in breaks if b["entry"] and b["id"] not in booked
                     and decs.get(b["id"], {}).get("status") == "confirmed"]
+        prev_meta = store.previous_run(tenant_id, meta["period"]) if not meta.get("draft") else None
+        prev_doc = store.run_json(tenant_id, prev_meta["id"]) if prev_meta else None
+        cur_doc = store.run_json(tenant_id, run_id)
+        closure = store.closure(tenant_id, meta["period"])
+        closable, undecided = pe.can_close(breaks, decs)
         return {"run": meta, "proof": store.get_blob(tenant_id, run_id, "proof.html").decode(), "groups": groups,
                 "decisions": decs, "summary": summary(breaks, decs), "classes": CLASS_CHOICES,
                 "labels": {c.value: BREAK_LABELS[c] for c in ORDER}, "bookings": booked, "bookable": len(bookable),
-                "exact_connected": store.connector(tenant_id, "exact") is not None}
+                "exact_connected": store.connector(tenant_id, "exact") is not None,
+                "context": pe.context(prev_doc, cur_doc), "previous": prev_meta,
+                "closure": closure, "closed": bool(closure and closure["run_id"] == run_id), "closable": closable,
+                "undecided": undecided, "psp_names": {"stripe": "Stripe", "mollie": "Mollie", "adyen": "Adyen"}}
 
     def dashboard(request: Request, user, **ctx) -> HTMLResponse:
         all_runs = store.list_runs(user.tenant_id)
         return page(request, "hosted_index.html", period=_last_month(), as_of=date.today().isoformat(),
                     runs=[r for r in all_runs if not r.get("draft")],
                     drafts=[r for r in all_runs if r.get("draft") and not r.get("completed_by")],
-                    alerts=store.alerts(user.tenant_id), tenant=store.tenant(user.tenant_id),
+                    alerts=store.alerts(user.tenant_id), tenant=store.tenant(user.tenant_id), closed=store.closures(user.tenant_id),
                     stripe=store.connector(user.tenant_id, "stripe") is not None,
                     exact=store.connector(user.tenant_id, "exact") is not None, **ctx)
 
@@ -903,6 +987,11 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
         valid = {b["id"] for b in json.loads(store.get_blob(u.tenant_id, run_id, "breaks.json") or b'{"breaks":[]}')["breaks"]}
         if not valid:
             raise HTTPException(404, "no such run")
+        if action != "comment":
+            cl = store.closure(u.tenant_id, store.run_meta(u.tenant_id, run_id)["period"])
+            if cl and cl["run_id"] == run_id:
+                return page(request, "run.html", **review_context(u.tenant_id, run_id),
+                            error="This period is closed; reopen it (owner) before changing a decision.")
         if action != "comment" and break_id in store.bookings(u.tenant_id, run_id):
             return page(request, "run.html", **review_context(u.tenant_id, run_id),
                         error="This break is booked in the ledger; its decision cannot change here. Reverse the entry in Exact if it is wrong.")
@@ -917,6 +1006,8 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
         u = owner(request)
         if confirm != "delete":
             return page(request, "run.html", **review_context(u.tenant_id, run_id), error='Type "delete" to confirm.')
+        if run_id in store.closures(u.tenant_id):
+            return page(request, "run.html", **review_context(u.tenant_id, run_id), error="This run closes a period; reopen the period first.")
         try:
             meta = store.delete_run(u.tenant_id, u, run_id)
         except ValueError as e:
@@ -931,6 +1022,37 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
             return settings_page(request, u, error="Workspace not deleted: the company name or the password did not match.")
         store.delete_workspace(u.tenant_id, u)
         return set_cookie(page(request, "landing.html", notice=f"The workspace {t.name} and all its data are deleted."), request, None)
+
+    @app.post("/runs/{run_id}/close")
+    def close_period(request: Request, run_id: str):
+        u = owner(request)
+        try:
+            meta = store.close_period(u.tenant_id, u, run_id)
+        except ValueError as e:
+            return page(request, "run.html", **review_context(u.tenant_id, run_id), error=str(e))
+        return page(request, "run.html", **review_context(u.tenant_id, run_id),
+                    notice=f"Period {meta['period']} is closed. Decisions are locked; next month's opening is checked against this closing.")
+
+    @app.post("/runs/{run_id}/reopen")
+    def reopen_period(request: Request, run_id: str):
+        u = owner(request)
+        try:
+            store.reopen_period(u.tenant_id, u, store.run_meta(u.tenant_id, run_id)["period"])
+        except ValueError as e:
+            return page(request, "run.html", **review_context(u.tenant_id, run_id), error=str(e))
+        return page(request, "run.html", **review_context(u.tenant_id, run_id), notice="Period reopened.")
+
+    @app.post("/runs/{run_id}/recheck")
+    def recheck(request: Request, run_id: str):
+        """The proof against the ledger as it is now in Exact (after booking the corrections)."""
+        u = current_user(request)
+        try:
+            ledger = exact_ledger(u.tenant_id, store.run_meta(u.tenant_id, run_id)["period"])
+            proofs = store.recheck(u.tenant_id, run_id, ledger)
+        except Exception as e:  # noqa: BLE001
+            return page(request, "run.html", **review_context(u.tenant_id, run_id), error=f"Re-check failed: {e}")
+        store.log(u.tenant_id, u.id, "rechecked", {"run": run_id, "differences": {p["psp"]: str(p["difference"]) for p in proofs}})
+        return page(request, "run.html", **review_context(u.tenant_id, run_id), recheck=proofs)
 
     @app.post("/runs/{run_id}/book")
     def book_confirmed(request: Request, run_id: str):

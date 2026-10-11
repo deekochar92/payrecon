@@ -39,6 +39,7 @@ def to_json(res: Result) -> dict:
     return {
         "period": [str(res.period_start), str(res.period_end)], "as_of": str(res.as_of), "stats": res.stats,
         "proofs": [p.__dict__ for p in res.proofs],
+        "arrived_payouts": sorted({pid for m in res.matches if m.layer == "L1" for pid in m.left}),
         "breaks": [{"id": break_id(i, b), "class": b.cls.value, "layer": b.layer, "psp": b.psp, "key": b.key, "amount": str(b.amount),
                     "proof_effect": str(b.proof_effect), "explanation": b.explanation, "sources": b.source_ids,
                     "entry": None if not b.entry else {

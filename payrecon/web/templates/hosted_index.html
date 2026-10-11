@@ -54,7 +54,7 @@
 {% if runs %}
 <h2>Runs</h2>
 <table><thead><tr><th>Run</th><th>Period</th><th>Files</th><th>Breaks</th><th>Unexplained</th></tr></thead><tbody>
-{% for r in runs %}<tr><td><a href="/runs/{{ r.id }}">{{ r.id }}</a>{% if r.synthetic_seed is defined %} <span class="muted">synthetic</span>{% endif %}</td><td>{{ r.period }}</td><td class="muted">{{ r.files | map(attribute='kind') | join(', ') }}</td><td>{{ r.stats.breaks }}</td><td class="{{ 'ok' if r.stats.unexplained == 0 else 'bad' }}">{{ r.stats.unexplained }}</td></tr>{% endfor %}
+{% for r in runs %}<tr><td><a href="/runs/{{ r.id }}">{{ r.id }}</a>{% if r.synthetic_seed is defined %} <span class="muted">synthetic</span>{% endif %}</td><td>{{ r.period }}{% if closed and r.id in closed %} <span class="badge confirmed">closed</span>{% endif %}</td><td class="muted">{{ r.files | map(attribute='kind') | join(', ') }}</td><td>{{ r.stats.breaks }}</td><td class="{{ 'ok' if r.stats.unexplained == 0 else 'bad' }}">{{ r.stats.unexplained }}</td></tr>{% endfor %}
 </tbody></table>
 {% else %}
 <h2>Accepted formats</h2>

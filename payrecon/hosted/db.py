@@ -143,6 +143,16 @@ rules = Table(                                                # learned review r
     Column("updated_by", Integer, ForeignKey("users.id"), nullable=True),
 )
 
+closures = Table(                                             # closed periods (LEA-70)
+    "closures", metadata,
+    Column("tenant_id", Integer, ForeignKey("tenants.id"), primary_key=True),
+    Column("period", String(7), primary_key=True),
+    Column("run_id", String(40), ForeignKey("runs.id"), nullable=False),
+    Column("closed_at", DateTime(timezone=True), nullable=False),
+    Column("closed_by", Integer, ForeignKey("users.id"), nullable=False),
+    Column("data_json", Text, nullable=False, default="{}"),      # proofs at closing, who, re-check result
+)
+
 audit = Table(
     "audit", metadata,
     Column("id", Integer, primary_key=True),
