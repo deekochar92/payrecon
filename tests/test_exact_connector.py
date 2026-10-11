@@ -108,10 +108,17 @@ def test_ledger_json_goes_through_the_real_parser(env, monkeypatch):
         q = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
         flt = q.get("$filter", [""])[0]
         if "bulk/Financial/TransactionLines" in url:
-            body = whole_entries if "EntryID eq guid" in flt else clearing_hits
+            assert "GLAccountCode" not in flt, "Exact refuses filters on GLAccountCode (2026-10-11)"
+            if "EntryID eq guid" in flt:
+                body = whole_entries
+            elif "GLAccount eq guid" in flt:
+                body = clearing_hits
+            else:
+                body = whole_entries + [{"ID": "z", "EntryID": "9", "EntryNumber": 1, "LineNumber": 1, "Date": ms(date(2026, 8, 9)), "Type": 20,
+                                         "GLAccountCode": "4100", "AmountDC": 1.0, "Currency": "EUR", "Description": "rent", "YourRef": None}]
             assert "$top" in q and q["$top"] == ["1000"]
         elif "financial/ReportingBalance" in url:
-            assert "GLAccountCode eq '1105'" in flt and "ReportingYear lt 2026" in flt and "ReportingPeriod lt 8" in flt
+            assert ("GLAccount eq guid'g-1105'" in flt or "GLAccountCode eq '1105'" in flt) and "ReportingYear lt 2026" in flt and "ReportingPeriod lt 8" in flt
             body = [{"Amount": 250.0, "ReportingYear": 2026, "ReportingPeriod": 3}, {"Amount": -50.0, "ReportingYear": 2025, "ReportingPeriod": 12}]
         else:
             raise AssertionError(url)
@@ -119,13 +126,18 @@ def test_ledger_json_goes_through_the_real_parser(env, monkeypatch):
     http = type("H", (), {"calls": []})()
     monkeypatch.setattr(ex.urllib.request, "urlopen", route)
     client = ex.Exact({"access_token": "at", "refresh_token": "rt", "expires_at": int(time.time()) + 600}, lambda t: None)
-    blob = ex.ledger_json(client, 123, ["1105"], date(2026, 8, 1), date(2026, 8, 31))
+    blob = ex.ledger_json(client, 123, ["1105"], date(2026, 8, 1), date(2026, 8, 31), {"1105": "g-1105"})
     doc = json.loads(blob)
     assert len(doc["d"]["results"]) == 5 and doc["d"]["results"][-1]["Type"] == 10
-    # the first query filters on the clearing account and the period; the second fetches the whole entries
-    first = urllib.parse.parse_qs(urllib.parse.urlsplit(http.calls[0]).query)["$filter"][0]
-    assert "GLAccountCode eq '1105'" in first and "Date ge datetime'2026-08-01T00:00:00'" in first
+    # the first query filters on the clearing account's guid and the period; the second fetches the whole entries
+    first = urllib.parse.unquote_plus(urllib.parse.parse_qs(urllib.parse.urlsplit(http.calls[0]).query)["$filter"][0])
+    assert "GLAccount eq guid'g-1105'" in first and "Date ge datetime'2026-08-01T00:00:00'" in first
     assert f"EntryID eq guid'{e1}'" in urllib.parse.unquote_plus(http.calls[1])
+    # without the chart of accounts: the period's lines are fetched and filtered here, same result
+    http.calls.clear()
+    blob2 = ex.ledger_json(client, 123, ["1105"], date(2026, 8, 1), date(2026, 8, 31))
+    assert json.loads(blob2)["d"]["results"][:-1] == doc["d"]["results"][:-1]
+    assert "GLAccount" not in urllib.parse.unquote_plus(http.calls[0]).split("$filter=")[1].split("&")[0]
     # through the real parser: categories come from the offset lines, opening from ReportingBalance
     import tempfile, pathlib
     with tempfile.TemporaryDirectory() as d:
@@ -177,7 +189,7 @@ def test_connect_routes_and_run_with_exact_ledger(tmp_path, env, monkeypatch):
     # a run that reads the ledger from Exact: ledger_json is replaced by the synthetic month's Exact JSON
     from payrecon.synth import generate
     generate(3, tmp_path / "m")
-    monkeypatch.setattr(ex, "ledger_json", lambda client, div, accounts, start, end: (tmp_path / "m" / "exact_transactionlines.json").read_bytes())
+    monkeypatch.setattr(ex, "ledger_json", lambda client, div, accounts, start, end, gl_ids=None: (tmp_path / "m" / "exact_transactionlines.json").read_bytes())
     files = [("files", (n, (tmp_path / "m" / n).read_bytes())) for n in
              ("stripe_payout_reconciliation.csv", "mollie_settlements.json", "adyen_settlement_details.csv", "bank_camt053.xml")]
     assert "Read the ledger from Exact Online" in c.get("/").text

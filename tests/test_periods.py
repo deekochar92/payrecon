@@ -111,7 +111,7 @@ def test_recheck_reads_the_ledger_again(hosted, tmp_path, monkeypatch):
     from payrecon.synth import generate
     generate(3, tmp_path / "m")
     ledger = (tmp_path / "m" / "exact_transactionlines.json").read_bytes()
-    monkeypatch.setattr(ex, "ledger_json", lambda client, div, accounts, start, end: ledger)
+    monkeypatch.setattr(ex, "ledger_json", lambda client, div, accounts, start, end, gl_ids=None: ledger)
     files = [("files", (n, (tmp_path / "m" / n).read_bytes())) for n in
              ("stripe_payout_reconciliation.csv", "mollie_settlements.json", "adyen_settlement_details.csv", "bank_camt053.xml")]
     run_id = c.post("/runs", data={"period": "2026-08", "as_of": "2026-09-07", "exact_fetch": "1"}, files=files, follow_redirects=False).headers["location"].rsplit("/", 1)[1]

@@ -185,11 +185,19 @@ class Exact:
     def _lines(self, division: int, flt: str) -> list[dict]:
         return self.get(f"{division}/bulk/Financial/TransactionLines", {"$filter": flt, "$select": LINE_FIELDS, "$top": PAGE})
 
-    def transaction_lines(self, division: int, accounts: list[str], start: date, end: date) -> list[dict]:
-        """Every line of every entry that touches one of `accounts` in [start, end]."""
-        acc = " or ".join(f"GLAccountCode eq '{a}'" for a in accounts)
-        flt = f"({acc}) and Date ge datetime'{start:%Y-%m-%d}T00:00:00' and Date le datetime'{end:%Y-%m-%d}T23:59:59'"
-        hits = self._lines(division, flt)
+    def transaction_lines(self, division: int, accounts: list[str], start: date, end: date,
+                          gl_ids: dict[str, str] | None = None) -> list[dict]:
+        """Every line of every entry that touches one of `accounts` in [start, end]. Exact filters lines by the
+        account's guid (GLAccount), not by code (learned on the first real call, 2026-10-11): with the chart of
+        accounts loaded the filter uses the guids; without it the period's lines are fetched and filtered here."""
+        period = f"Date ge datetime'{start:%Y-%m-%d}T00:00:00' and Date le datetime'{end:%Y-%m-%d}T23:59:59'"
+        ids = [gl_ids[a] for a in accounts if gl_ids and gl_ids.get(a)]
+        if gl_ids and len(ids) == len(accounts):
+            acc = " or ".join(f"GLAccount eq guid'{i}'" for i in ids)
+            hits = self._lines(division, f"({acc}) and {period}")
+        else:
+            wanted = set(accounts)
+            hits = [r for r in self._lines(division, period) if str(r.get("GLAccountCode") or "").strip() in wanted]
         entries = sorted({r["EntryID"] for r in hits})
         rows: list[dict] = []
         for i in range(0, len(entries), 25):      # the whole entries, 25 guids per filter
@@ -202,10 +210,12 @@ class Exact:
                 out.append(r)
         return out
 
-    def opening_balance(self, division: int, account: str, start: date) -> float:
-        """Balance of `account` before `start`, from financial/ReportingBalance (one row per period)."""
+    def opening_balance(self, division: int, account: str, start: date, gl_id: str | None = None) -> float:
+        """Balance of `account` before `start`, from financial/ReportingBalance (one row per period). Filters by
+        the account guid when known (as TransactionLines requires), else by code."""
         y, m = start.year, start.month
-        flt = (f"GLAccountCode eq '{account}' and (ReportingYear lt {y} or (ReportingYear eq {y} and ReportingPeriod lt {m}))")
+        who = f"GLAccount eq guid'{gl_id}'" if gl_id else f"GLAccountCode eq '{account}'"
+        flt = f"{who} and (ReportingYear lt {y} or (ReportingYear eq {y} and ReportingPeriod lt {m}))"
         rows = self.get(f"{division}/financial/ReportingBalance", {"$filter": flt, "$select": "Amount,ReportingYear,ReportingPeriod"})
         return round(sum(float(r.get("Amount") or 0) for r in rows), 2)
 
@@ -272,13 +282,14 @@ def bank_camt(rows: list[dict], start: date, end: date, division: int = 0) -> by
     return xml.encode()
 
 
-def ledger_json(client: Exact, division: int, accounts: list[str], start: date, end: date) -> bytes:
+def ledger_json(client: Exact, division: int, accounts: list[str], start: date, end: date,
+                gl_ids: dict[str, str] | None = None) -> bytes:
     """The period's ledger in the OData shape the parser reads, with one synthetic opening line per account."""
-    rows = client.transaction_lines(division, accounts, start, end)
+    rows = client.transaction_lines(division, accounts, start, end, gl_ids)
     opening_day = start - timedelta(days=1)
     ms = calendar.timegm(opening_day.timetuple()) * 1000
     for i, a in enumerate(accounts, start=1):
-        bal = client.opening_balance(division, a, start)
+        bal = client.opening_balance(division, a, start, (gl_ids or {}).get(a))
         rows.append({"ID": f"opening-{a}", "EntryID": f"opening-{a}", "EntryNumber": 0, "LineNumber": i,
                      "Date": f"/Date({ms})/", "Type": 10, "GLAccountCode": a, "GLAccountDescription": "Opening balance",
                      "AmountDC": bal, "AmountFC": bal, "Currency": "EUR", "Description": "Opening balance (ReportingBalance)",

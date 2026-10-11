@@ -1377,14 +1377,10 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
         if not client or not settings.get("division"):
             return page(request, "run.html", **review_context(u.tenant_id, run_id), error="Exact Online is not connected (Settings).")
         division = int(settings["division"])
-        gl_ids = {a["code"]: a.get("id") for a in settings.get("gl_accounts", []) if a.get("id")}
-        if not gl_ids:
-            try:
-                settings["gl_accounts"] = client.gl_accounts(division)
-                store.set_connector(u.tenant_id, None, "exact", json.dumps(client.tokens), settings, audit=False)
-                gl_ids = {a["code"]: a.get("id") for a in settings["gl_accounts"] if a.get("id")}
-            except ex.ExactError as e:
-                return page(request, "run.html", **review_context(u.tenant_id, run_id), error=f"Chart of accounts not loaded: {e}")
+        try:
+            gl_ids = exact_gl_ids(u.tenant_id, client, settings)
+        except ex.ExactError as e:
+            return page(request, "run.html", **review_context(u.tenant_id, run_id), error=f"Chart of accounts not loaded: {e}")
         from ..export import entries_to_book
         res, cfg = store.result_of(u.tenant_id, run_id)
         decs, booked = store.decisions(run_id), store.bookings(u.tenant_id, run_id)
@@ -1558,14 +1554,26 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
             store.set_connector(tenant_id, None, "exact", json.dumps(t), settings, audit=False)
         return ex.Exact(tokens, save), settings
 
+    def exact_gl_ids(tenant_id: int, client, settings: dict) -> dict[str, str]:
+        """code -> guid from the cached chart of accounts; loads and caches it on first use."""
+        if not settings.get("gl_accounts"):
+            settings["gl_accounts"] = client.gl_accounts(int(settings["division"]))
+            store.set_connector(tenant_id, None, "exact", json.dumps(client.tokens), settings, audit=False)
+        return {a["code"]: a["id"] for a in settings["gl_accounts"] if a.get("id")}
+
     def exact_ledger(tenant_id: int, period: str) -> tuple[str, bytes]:
         client, settings = exact_client(tenant_id)
         if not client or not settings.get("division"):
             raise ex.ExactError("Exact Online is not connected (Settings).")
         cfg = store.config(tenant_id)
         start, end = _period(period)
+        try:
+            gl_ids = exact_gl_ids(tenant_id, client, settings)
+        except ex.ExactError as e:          # the chart could not be loaded: the client-side filter still works
+            store.log(tenant_id, None, "exact_accounts_failed", {"error": str(e)}, ok=False)
+            gl_ids = {}
         return (f"exact_{period}.json", ex.ledger_json(client, int(settings["division"]),
-                                                         sorted(set(cfg.clearing_accounts.values())), start, end))
+                                                         sorted(set(cfg.clearing_accounts.values())), start, end, gl_ids))
 
     def exact_bank(tenant_id: int, period: str) -> tuple[str, bytes]:
         client, settings = exact_client(tenant_id)
