@@ -99,11 +99,14 @@ def health(store, state) -> tuple[dict, int]:
     body = {"ok": True, "time": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "commit": (os.environ.get("RENDER_GIT_COMMIT") or "")[:12] or None,
             "database": "ok", "scheduler": getattr(store, "scheduler_status", None) or "not started",
+            "worker": getattr(store, "worker_status", None) or ("inline" if not getattr(store, "worker_running", False) else "started"),
             "mail": bool(getattr(store, "mailer", None) and store.mailer.configured),
             "exact": bool(os.environ.get("EXACT_CLIENT_ID") and os.environ.get("EXACT_CLIENT_SECRET"))}
     try:
         with store.engine.connect() as c:
             c.execute(text("SELECT 1"))
+        from .jobs import depth
+        body["jobs"] = depth(store)
     except Exception as e:  # noqa: BLE001
         body.update(ok=False, database=f"error: {str(e).splitlines()[0][:160]}")
         return body, 503

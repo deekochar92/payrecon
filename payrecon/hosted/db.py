@@ -170,6 +170,21 @@ policies = Table(                                             # workspace-wide s
     Column("updated_at", DateTime(timezone=True), nullable=False),
 )
 
+jobs = Table(                                                 # background work (LEA-68)
+    "jobs", metadata,
+    Column("id", Integer, primary_key=True),
+    Column("tenant_id", Integer, ForeignKey("tenants.id"), nullable=False, index=True),
+    Column("kind", String(20), nullable=False),                  # run | complete
+    Column("status", String(10), nullable=False, index=True),    # queued | running | done | failed
+    Column("payload", LargeBinary, nullable=False),              # encrypted under the tenant key
+    Column("result_json", Text, nullable=False, default="{}"),
+    Column("created_by", Integer, ForeignKey("users.id"), nullable=True),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("started_at", DateTime(timezone=True), nullable=True),
+    Column("finished_at", DateTime(timezone=True), nullable=True),
+    Column("attempts", Integer, nullable=False, default=0),
+)
+
 audit = Table(
     "audit", metadata,
     Column("id", Integer, primary_key=True),

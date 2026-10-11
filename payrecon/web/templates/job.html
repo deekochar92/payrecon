@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block title %}payrecon · working{% endblock %}
+{% block content %}
+<meta http-equiv="refresh" content="2">
+<h1>{{ 'Reconciling' if job.status == 'running' else 'Queued' }}…</h1>
+<p class="muted">{% if job.kind == 'complete' %}Completing the draft{% else %}Pulling the connected reports and reconciling the month{% endif %}. This page refreshes every two seconds and opens the run when it is ready; a Stripe report can take a minute to generate.{% if depth.queued %} {{ depth.queued }} job(s) ahead in the queue.{% endif %}</p>
+<p class="muted">Job {{ job.id }}, started {{ job.started_at.strftime('%H:%M:%S') if job.started_at else 'not yet' }} UTC. <a href="/">Back to the workspace</a> (the job continues).</p>
+{% endblock %}

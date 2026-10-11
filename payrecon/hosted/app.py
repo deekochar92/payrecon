@@ -735,7 +735,7 @@ class Store:
 
 
 def create_hosted_app(database_url: str | None = None, secret: str | None = None, scheduler: bool = False,
-                      mailer=None) -> FastAPI:
+                      mailer=None, worker: bool = False) -> FastAPI:
     database_url = database_url or os.environ.get("DATABASE_URL", "sqlite:///payrecon_hosted.db")
     secret = secret or os.environ.get("PAYRECON_SECRET") or ""
     if not secret:
@@ -748,9 +748,13 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
     store.limiter = limiter
     app = FastAPI(title="payrecon", docs_url=None, redoc_url=None)
     app.state.store, app.state.mailer = store, mailer
+    from . import jobs as jq
+    store.performers, store.worker_running = {}, False
     if scheduler:
         from .schedule import start_scheduler
         app.state.scheduler = start_scheduler(store)
+    if worker:
+        app.state.worker = jq.start_worker(store)
 
     # ---- helpers
     def page(request: Request, name: str, **ctx) -> HTMLResponse:
@@ -1101,6 +1105,97 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
         return set_cookie(RedirectResponse("/", status_code=303), request, None)
 
     # ---- runs
+    class RunFailed(ValueError):
+        def __init__(self, msg, extra=None):
+            super().__init__(msg)
+            self.extra = extra or {}
+
+    def gather_sources(tenant_id: int, user_id: int | None, period: str, as_of: str, want: dict) -> list[tuple[str, bytes]]:
+        """The connector pulls a run asked for, in order; the first failure stops with a message for the user."""
+        out = []
+        if want.get("stripe_fetch"):
+            conn = store.connector(tenant_id, "stripe")
+            if not conn:
+                raise RunFailed("No Stripe connection: add a restricted key under Settings first.")
+            from .stripe import fetch_report
+            try:
+                start, end = _period(period)
+                out.append((f"stripe_{period}.csv", fetch_report(conn[0], start, date.fromisoformat(as_of))))
+                store.log(tenant_id, user_id, "stripe_report_fetched", {"period": period})
+            except Exception as e:   # noqa: BLE001 - shown to the user, logged
+                store.log(tenant_id, user_id, "stripe_report_failed", {"period": period, "error": str(e)}, ok=False)
+                raise RunFailed(f"Stripe report failed: {e}")
+        for flag, label, fn, action in (("exact_fetch", "Exact Online ledger", exact_ledger, "exact_ledger"),
+                                        ("adyen_fetch", "Adyen report", adyen_report, "adyen_report"),
+                                        ("exact_bank_fetch", "Exact Online bank entries", exact_bank, "exact_bank")):
+            if want.get(flag):
+                try:
+                    out.append(fn(tenant_id, period))
+                    store.log(tenant_id, user_id, f"{action}_fetched", {"period": period})
+                except Exception as e:   # noqa: BLE001
+                    store.log(tenant_id, user_id, f"{action}_failed", {"period": period, "error": str(e)}, ok=False)
+                    raise RunFailed(f"{label} failed: {e}")
+        return out
+
+    def detections_of(files: list[tuple[str, bytes]]) -> list[dict]:
+        with tempfile.TemporaryDirectory() as d:
+            dets = []
+            for name, data in files:
+                p = Path(d) / name
+                p.write_bytes(data)
+                det = detect(p)
+                dets.append({"name": name, "det": {"kind": det.kind, "label": det.label, "evidence": det.evidence}})
+        return dets
+
+    def perform_run(tenant_id: int, user_id: int | None, payload: dict) -> dict:
+        """Job body for a new run: connector pulls, then the engine. Raises RunFailed with the user's message."""
+        period, as_of = payload["period"], payload["as_of"]
+        saved = jq.unpack_files(payload["files"]) + gather_sources(tenant_id, user_id, period, as_of, payload)
+        if not saved:
+            raise RunFailed("Choose at least one file.")
+        try:
+            meta = store.create_run(tenant_id, user_id, period, as_of, saved)
+        except ValueError as e:
+            store.log(tenant_id, user_id, "run_failed", {"period": period, "error": str(e)}, ok=False)
+            raise RunFailed(str(e), {"detections": detections_of(saved)})
+        return {"run_id": meta["id"]}
+
+    def perform_complete(tenant_id: int, user_id: int | None, payload: dict) -> dict:
+        draft_id = payload["draft_id"]
+        period = store.run_meta(tenant_id, draft_id)["period"]
+        saved = gather_sources(tenant_id, user_id, period, payload["as_of"], payload) + jq.unpack_files(payload["files"])
+        if not saved:
+            raise RunFailed("Upload the bank statement and the ledger export (or read them from Exact Online) to complete the draft.")
+        try:
+            meta = store.complete_draft(tenant_id, user_id, draft_id, saved, payload["as_of"])
+        except ValueError as e:
+            raise RunFailed(str(e))
+        return {"run_id": meta["id"]}
+    store.performers.update({"run": perform_run, "complete": perform_complete})
+
+    async def read_uploads(files: list[UploadFile]) -> list[tuple[str, bytes]]:
+        saved: list[tuple[str, bytes]] = []
+        for f in files:
+            if not f.filename:
+                continue
+            data = await f.read()
+            if len(data) > MAX_UPLOAD:
+                raise RunFailed(f"{f.filename} is larger than 25 MB.")
+            saved.append((SAFE_NAME.sub("_", Path(f.filename).name) or "file", data))
+        return saved
+
+    def start_job(request: Request, u, kind: str, payload: dict):
+        """Queue the job; with a worker the browser follows its progress, without one it runs here and now."""
+        job_id = jq.enqueue(store, u.tenant_id, u.id, kind, payload)
+        if store.worker_running:
+            return RedirectResponse(f"/jobs/{job_id}", status_code=303)
+        return job_outcome(request, u, job_id, jq.run_inline(store, job_id))
+
+    def job_outcome(request: Request, u, job_id: int, result: dict):
+        if result.get("ok"):
+            return RedirectResponse(f"/runs/{result['run_id']}", status_code=303)
+        return dashboard(request, u, error=result.get("error", "failed"), detections=result.get("detections"))
+
     @app.post("/runs")
     async def create_run(request: Request, period: str = Form(...), as_of: str = Form(...),
                          files: list[UploadFile] = File(default=[]), stripe_fetch: str = Form(""), exact_fetch: str = Form(""),
@@ -1108,61 +1203,25 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
         u = current_user(request)
         if not re.fullmatch(r"\d{4}-\d{2}", period):
             return dashboard(request, u, error="Period must be YYYY-MM.")
-        saved: list[tuple[str, bytes]] = []
-        for f in files:
-            if not f.filename:
-                continue
-            data = await f.read()
-            if len(data) > MAX_UPLOAD:
-                return dashboard(request, u, error=f"{f.filename} is larger than 25 MB.")
-            saved.append((SAFE_NAME.sub("_", Path(f.filename).name) or "file", data))
-        if stripe_fetch:
-            conn = store.connector(u.tenant_id, "stripe")
-            if not conn:
-                return dashboard(request, u, error="No Stripe connection: add a restricted key under Settings first.")
-            from .stripe import fetch_report
-            try:
-                start, end = _period(period)
-                saved.append((f"stripe_{period}.csv", fetch_report(conn[0], start, date.fromisoformat(as_of))))
-                store.log(u.tenant_id, u.id, "stripe_report_fetched", {"period": period})
-            except Exception as e:   # noqa: BLE001 - shown to the user, logged
-                store.log(u.tenant_id, u.id, "stripe_report_failed", {"period": period, "error": str(e)}, ok=False)
-                return dashboard(request, u, error=f"Stripe report failed: {e}")
-        if exact_fetch:
-            try:
-                saved.append(exact_ledger(u.tenant_id, period))
-                store.log(u.tenant_id, u.id, "exact_ledger_fetched", {"period": period})
-            except Exception as e:   # noqa: BLE001
-                store.log(u.tenant_id, u.id, "exact_ledger_failed", {"period": period, "error": str(e)}, ok=False)
-                return dashboard(request, u, error=f"Exact Online ledger failed: {e}")
-        if adyen_fetch:
-            try:
-                saved.append(adyen_report(u.tenant_id, period))
-                store.log(u.tenant_id, u.id, "adyen_report_fetched", {"period": period})
-            except Exception as e:   # noqa: BLE001
-                store.log(u.tenant_id, u.id, "adyen_report_failed", {"period": period, "error": str(e)}, ok=False)
-                return dashboard(request, u, error=f"Adyen report failed: {e}")
-        if exact_bank_fetch:
-            try:
-                saved.append(exact_bank(u.tenant_id, period))
-                store.log(u.tenant_id, u.id, "exact_bank_fetched", {"period": period})
-            except Exception as e:   # noqa: BLE001
-                store.log(u.tenant_id, u.id, "exact_bank_failed", {"period": period, "error": str(e)}, ok=False)
-                return dashboard(request, u, error=f"Exact Online bank entries failed: {e}")
-        if not saved:
-            return dashboard(request, u, error="Choose at least one file.")
         try:
-            meta = store.create_run(u.tenant_id, u.id, period, as_of, saved)
-        except ValueError as e:
-            with tempfile.TemporaryDirectory() as d:
-                dets = []
-                for name, data in saved:
-                    p = Path(d) / name
-                    p.write_bytes(data)
-                    dets.append({"name": name, "det": detect(p)})
-            store.log(u.tenant_id, u.id, "run_failed", {"period": period, "error": str(e)}, ok=False)
-            return dashboard(request, u, error=str(e), detections=dets)
-        return RedirectResponse(f"/runs/{meta['id']}", status_code=303)
+            saved = await read_uploads(files)
+        except RunFailed as e:
+            return dashboard(request, u, error=str(e))
+        if not saved and not (stripe_fetch or exact_fetch or exact_bank_fetch or adyen_fetch):
+            return dashboard(request, u, error="Choose at least one file.")
+        return start_job(request, u, "run", {"period": period, "as_of": as_of, "files": jq.pack_files(saved),
+                                             "stripe_fetch": bool(stripe_fetch), "exact_fetch": bool(exact_fetch),
+                                             "exact_bank_fetch": bool(exact_bank_fetch), "adyen_fetch": bool(adyen_fetch)})
+
+    @app.get("/jobs/{job_id}", response_class=HTMLResponse)
+    def job_page(request: Request, job_id: int):
+        u = current_user(request)
+        job = jq.get(store, u.tenant_id, job_id)
+        if not job:
+            raise HTTPException(404, "no such job")
+        if job["status"] in ("done", "failed"):
+            return job_outcome(request, u, job_id, {"ok": job["status"] == "done", **job["result"]})
+        return page(request, "job.html", job=job, depth=jq.depth(store))
 
     @app.post("/runs/synthetic")
     def synthetic_run(request: Request, seed: int = Form(3)):
@@ -1179,31 +1238,13 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
     async def complete_draft(request: Request, run_id: str, as_of: str = Form(...),
                              files: list[UploadFile] = File(default=[]), exact_fetch: str = Form(""), exact_bank_fetch: str = Form("")):
         u = current_user(request)
-        saved = []
-        period = store.run_meta(u.tenant_id, run_id)["period"]
-        if exact_fetch:
-            try:
-                saved.append(exact_ledger(u.tenant_id, period))
-            except Exception as e:   # noqa: BLE001
-                return dashboard(request, u, error=f"Exact Online ledger failed: {e}")
-        if exact_bank_fetch:
-            try:
-                saved.append(exact_bank(u.tenant_id, period))
-            except Exception as e:   # noqa: BLE001
-                return dashboard(request, u, error=f"Exact Online bank entries failed: {e}")
-        for f in files:
-            if f.filename:
-                data = await f.read()
-                if len(data) > MAX_UPLOAD:
-                    return dashboard(request, u, error=f"{f.filename} is larger than 25 MB.")
-                saved.append((SAFE_NAME.sub("_", Path(f.filename).name) or "file", data))
-        if not saved:
-            return dashboard(request, u, error="Upload the bank statement and the ledger export (or read them from Exact Online) to complete the draft.")
+        store.run_meta(u.tenant_id, run_id)                      # 404 for another tenant's draft
         try:
-            meta = store.complete_draft(u.tenant_id, u.id, run_id, saved, as_of)
-        except ValueError as e:
+            saved = await read_uploads(files)
+        except RunFailed as e:
             return dashboard(request, u, error=str(e))
-        return RedirectResponse(f"/runs/{meta['id']}", status_code=303)
+        return start_job(request, u, "complete", {"draft_id": run_id, "as_of": as_of, "files": jq.pack_files(saved),
+                                                  "exact_fetch": bool(exact_fetch), "exact_bank_fetch": bool(exact_bank_fetch)})
 
     @app.post("/alerts/{alert_id}/seen")
     def alert_seen(request: Request, alert_id: int):
