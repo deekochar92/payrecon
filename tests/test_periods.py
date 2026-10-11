@@ -107,7 +107,7 @@ def test_recheck_reads_the_ledger_again(hosted, tmp_path, monkeypatch):
     monkeypatch.setenv("EXACT_CLIENT_ID", "cid")
     monkeypatch.setenv("EXACT_CLIENT_SECRET", "cs")
     store.set_connector(1, 1, "exact", json.dumps({"access_token": "at", "refresh_token": "rt", "expires_at": int(time.time()) + 600}),
-                        {"division": 777, "divisions": [], "user": "Fin", "connected": "2026-10-11"})
+                        {"division": 777, "divisions": [], "user": "Fin", "connected": "2026-10-11", "gl_accounts": []})
     from payrecon.synth import generate
     generate(3, tmp_path / "m")
     ledger = (tmp_path / "m" / "exact_transactionlines.json").read_bytes()

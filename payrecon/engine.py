@@ -52,6 +52,9 @@ def reconcile(ds: Dataset, period_start: date, period_end: date, as_of: date,
             lines_by_payout[l.payout_id].append(l)
     payouts = sorted(ds.payouts, key=lambda p: (p.paid_date, p.payout_id))
     psps = sorted({p.psp for p in payouts} | {l.psp for l in ds.lines})
+    if not psps:                                  # ledger only (e.g. the first read from Exact): prove what the ledger has
+        ledger_accounts = {x.account for x in ds.ledger}
+        psps = sorted(psp for psp, acct in cfg.clearing_accounts.items() if acct in ledger_accounts)
 
     # ------------------------------------------------------------ L2 payout integrity
     for p in payouts:
@@ -350,6 +353,8 @@ def reconcile(ds: Dataset, period_start: date, period_end: date, as_of: date,
     stats = {
         "settlement_lines_in_period": n_lines,
         "payouts_in_period": sum(1 for p in payouts if in_period(p.paid_date)),
+        "ledger_postings_in_period": sum(1 for x in ds.ledger if in_period(x.date)),
+        "bank_lines_in_period": sum(1 for b in ds.bank if in_period(b.booking_date)),
         "matches": len(matches),
         "breaks": sum(1 for b in breaks if b.cls != BreakClass.IN_TRANSIT),
         "in_transit": sum(1 for b in breaks if b.cls == BreakClass.IN_TRANSIT),

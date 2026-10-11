@@ -4,7 +4,7 @@
 {% set base = "/demo/" ~ run.synthetic_seed if demo else "/runs/" ~ run.id %}
 <p class="muted">{% if demo %}Synthetic month, seed {{ run.synthetic_seed }} · {{ run.planted }} planted mistakes{% else %}Run {{ run.id }}{% if run.synthetic_seed is defined %} · synthetic month, seed {{ run.synthetic_seed }}{% endif %}{% if run.config %} · config {{ run.config }}{% endif %}{% endif %}</p>
 <table><thead><tr><th>File</th><th>Detected as</th><th>Evidence</th></tr></thead><tbody>
-{% for f in run.files %}<tr><td>{{ f.name }}</td><td>{{ f.label }}</td><td class="muted">{{ f.evidence }}</td></tr>{% endfor %}
+{% for f in run.files %}<tr><td>{% if not demo and user is defined and user and user.role == 'owner' %}<a href="{{ base }}/inputs/{{ f.name }}" title="download the file as the engine read it">{{ f.name }}</a>{% else %}{{ f.name }}{% endif %}</td><td>{{ f.label }}</td><td class="muted">{{ f.evidence }}</td></tr>{% endfor %}
 </tbody></table>
 {% if demo %}
 <p class="actions">

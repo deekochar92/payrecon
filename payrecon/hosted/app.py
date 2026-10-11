@@ -1402,6 +1402,19 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
         return page(request, "run.html", **ctx, notice=f"Booked {done} entr{'y' if done == 1 else 'ies'} in Exact Online "
                                                        f"(journal {cfg.memorial_journal}, administration {division}).")
 
+    @app.get("/runs/{run_id}/inputs/{name}")
+    def download_input(request: Request, run_id: str, name: str):
+        """The stored input file as the engine read it (owner only, audited): what came back from a connector."""
+        u = owner(request)
+        meta = store.run_meta(u.tenant_id, run_id)
+        if name not in {f["name"] for f in meta["files"]}:
+            raise HTTPException(404)
+        body = store.get_blob(u.tenant_id, run_id, name)
+        if body is None:
+            raise HTTPException(404)
+        store.log(u.tenant_id, u.id, "download_input", {"run": run_id, "name": name})
+        return Response(body, media_type="application/octet-stream", headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
     @app.get("/runs/{run_id}/{name}")
     def download(request: Request, run_id: str, name: str):
         u = current_user(request)
@@ -1556,7 +1569,7 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
 
     def exact_gl_ids(tenant_id: int, client, settings: dict) -> dict[str, str]:
         """code -> guid from the cached chart of accounts; loads and caches it on first use."""
-        if not settings.get("gl_accounts"):
+        if "gl_accounts" not in settings:
             settings["gl_accounts"] = client.gl_accounts(int(settings["division"]))
             store.set_connector(tenant_id, None, "exact", json.dumps(client.tokens), settings, audit=False)
         return {a["code"]: a["id"] for a in settings["gl_accounts"] if a.get("id")}

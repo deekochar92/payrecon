@@ -126,6 +126,8 @@ def render_proof(res: Result) -> str:
 <div class="kpis">
 <div class="kpi"><b>{s['settlement_lines_in_period']:,}</b>settlement lines</div>
 <div class="kpi"><b>{s['payouts_in_period']}</b>payouts</div>
+<div class="kpi"><b>{s.get('bank_lines_in_period', 0):,}</b>bank lines</div>
+<div class="kpi"><b>{s.get('ledger_postings_in_period', 0):,}</b>ledger postings</div>
 <div class="kpi"><b>{s['matches']:,}</b>matches</div>
 <div class="kpi"><b>{len(action)}</b>breaks to review</div>
 <div class="kpi"><b>{counts.get(BreakClass.IN_TRANSIT, 0)}</b>in transit</div>

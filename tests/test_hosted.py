@@ -268,3 +268,22 @@ def test_schedule_tick_creates_draft_and_alerts_once(app, monkeypatch):
     # on-demand check button
     monkeypatch.setattr(st, "fetch_report", fetch)
     assert "Checked Stripe: 0 new" in a.post("/checks/run").text
+
+
+def test_ledger_only_run_has_a_proof_and_inputs_download(app, tmp_path):
+    """A month with only the ledger (what the first Exact read gives) still shows the proof per clearing account."""
+    from payrecon.synth import generate
+    a = client_for(app, "Acme BV", "a@acme.test")
+    generate(3, tmp_path / "m")
+    files = [("files", ("exact_transactionlines.json", (tmp_path / "m" / "exact_transactionlines.json").read_bytes()))]
+    r = a.post("/runs", data={"period": "2026-08", "as_of": "2026-09-07"}, files=files, follow_redirects=False)
+    run_id = r.headers["location"].rsplit("/", 1)[1]
+    meta = app.state.store.run_meta(1, run_id)
+    assert meta["stats"]["ledger_postings_in_period"] > 0 and meta["stats"]["settlement_lines_in_period"] == 0
+    doc = a.get(f"/runs/{run_id}/breaks.json").json()
+    assert {p["psp"] for p in doc["proofs"]} == {"stripe", "mollie", "adyen"}
+    page = a.get(f"/runs/{run_id}").text
+    assert "ledger postings" in page and f"/runs/{run_id}/inputs/exact_transactionlines.json" in page
+    d = a.get(f"/runs/{run_id}/inputs/exact_transactionlines.json")
+    assert d.status_code == 200 and d.content[:1] == b"{"
+    assert a.get(f"/runs/{run_id}/inputs/nope.json").status_code == 404

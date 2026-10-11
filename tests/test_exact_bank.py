@@ -53,7 +53,7 @@ def connected(tmp_path, monkeypatch, mailer=None):
     c = TestClient(app, base_url="http://testserver")
     c.post("/signup", data={"company": "Acme BV", "email": "a@acme.test", "password": "correct horse battery"}, follow_redirects=False)
     app.state.store.set_connector(1, 1, "exact", json.dumps({"access_token": "at", "refresh_token": "rt", "expires_at": int(time.time()) + 600}),
-                                  {"division": 777, "divisions": [], "user": "Fin", "connected": "2026-10-11"})
+                                  {"division": 777, "divisions": [], "user": "Fin", "connected": "2026-10-11", "gl_accounts": []})
     return app, c
 
 
