@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}payrecon{% endblock %}
 {% block content %}
+{% if notice %}<p class="ok">{{ notice }}</p>{% endif %}
 <h1>Payout reconciliation, proven to the cent</h1>
 <p class="muted">payrecon matches Stripe, Mollie and Adyen settlements against the bank statement and the ledger's PSP clearing accounts. Every difference comes out as one of 12 classified breaks, with a plain explanation and a journal entry that imports into Exact Online.</p>
 <div class="grid">

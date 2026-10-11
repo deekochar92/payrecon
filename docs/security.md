@@ -42,7 +42,7 @@ Without the salt, a token cannot be turned back into a reference. The salt must 
 - Local run: delete the run folder. There is no other copy.
 - Anonymised bundle shared with [company] for a pilot review: deleted at the end of the review or within [30] days, whichever is first, on request sooner. Confirmed in writing.
 - Hosted demo: nothing to delete; each request is discarded when the response is sent.
-- Hosted workspace: deletion of a run or a whole tenant on request (a self-service button is planned); because every record is encrypted under the tenant key, destroying that key also makes all backups of the tenant's data unreadable.
+- Hosted workspace: self-service. An owner deletes a run (its files, outputs, decisions and alerts) from the run page, or the whole workspace from Settings after typing the company name and password: every record is removed and the tenant's data key is destroyed, which also makes every earlier backup of that tenant's data unreadable. One final audit entry records the deletion. Runs with entries booked into the ledger are kept as the record of those postings until the workspace is deleted.
 - Later (6.1): per-tenant deletion of all stored months and audit entries, confirmed by the system.
 
 ## Sub-processors

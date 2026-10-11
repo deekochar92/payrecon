@@ -46,6 +46,14 @@
 </form>
 {% endif %}
 
+{% if not demo and exact_connected is defined and user.role == 'owner' %}
+<details style="margin:8px 0 16px"><summary class="muted">Delete this run</summary>
+<form method="post" action="{{ base }}/delete" class="card" style="max-width:520px">
+  <label for="confirm">Removes the uploaded files, the outputs and the decisions of run {{ run.id }} from the workspace. Entries already imported or booked in Exact are not affected. Type <b>delete</b> to confirm.</label>
+  <input id="confirm" name="confirm" autocomplete="off"><button type="submit" class="secondary">Delete run</button>
+</form></details>
+{% endif %}
+
 {% for g in groups %}
 <h3>{{ g.label }} <span class="muted">· {{ g.breaks | length }} · €{{ "{:,.2f}".format(g.total) }}</span></h3>
 <div class="wrap"><table>

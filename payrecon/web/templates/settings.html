@@ -87,4 +87,13 @@
   <label for="stripe_key">{{ 'Replace the key' if stripe else 'Restricted key' }}</label><input id="stripe_key" name="stripe_key" placeholder="rk_live_…" autocomplete="off">
   <button type="submit">{{ 'Replace' if stripe else 'Connect' }}</button>
 </form>
+{% if user.role == 'owner' %}
+<h2>Delete this workspace</h2>
+<p class="muted">Deletes every run, file, decision, connection and user of {{ tenant.name }}, and destroys the company's data key, so earlier backups cannot be read either. The audit log keeps one final entry. This cannot be undone.</p>
+<form class="card" method="post" action="/settings/delete-workspace" style="max-width:560px">
+  <div class="row"><div><label for="del_company">Type the company name: {{ tenant.name }}</label><input id="del_company" name="company" autocomplete="off"></div>
+  <div><label for="del_password">Your password</label><input id="del_password" type="password" name="password" autocomplete="current-password"></div></div>
+  <button type="submit" class="secondary">Delete workspace and all its data</button>
+</form>
+{% endif %}
 {% endblock %}

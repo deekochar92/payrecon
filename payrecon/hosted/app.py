@@ -345,6 +345,46 @@ class Store:
                                                             "new_class": new_class or None, "comment": bool(comment.strip())})
         return d
 
+    # ---- deletion (LEA-55)
+    def delete_run(self, tenant_id: int, user, run_id: str) -> dict:
+        """Removes a run with its inputs, outputs, decisions and alerts. A run with entries booked in the ledger is
+        kept: its booking record is the only trace of what was posted."""
+        meta = self.run_meta(tenant_id, run_id)
+        with self.engine.begin() as c:
+            if c.execute(select(bookings.c.break_id).where(bookings.c.run_id == run_id)).first():
+                raise ValueError("this run has entries booked in Exact Online; it stays as the record of those postings")
+            c.execute(delete(blobs).where(blobs.c.tenant_id == tenant_id, blobs.c.run_id == run_id))
+            c.execute(delete(decisions).where(decisions.c.run_id == run_id))
+            c.execute(delete(alerts).where(alerts.c.tenant_id == tenant_id, alerts.c.run_id == run_id))
+            c.execute(delete(runs).where(runs.c.tenant_id == tenant_id, runs.c.id == run_id))
+            self._audit(c, tenant_id, user.id, "run_deleted", {"run": run_id, "period": meta.get("period")})
+        return meta
+
+    def delete_workspace(self, tenant_id: int, user) -> None:
+        """Destroys the tenant: every row of its data, its users and sessions, and the data key itself, so that
+        a backup taken before this moment is unreadable for this tenant. The audit log keeps a final entry."""
+        with self.engine.begin() as c:
+            run_ids = [r.id for r in c.execute(select(runs.c.id).where(runs.c.tenant_id == tenant_id)).all()]
+            user_ids = [r.id for r in c.execute(select(users.c.id).where(users.c.tenant_id == tenant_id)).all()]
+            n_blobs = c.execute(select(blobs.c.id).where(blobs.c.tenant_id == tenant_id)).all()
+            c.execute(delete(blobs).where(blobs.c.tenant_id == tenant_id))
+            if run_ids:
+                c.execute(delete(decisions).where(decisions.c.run_id.in_(run_ids)))
+            c.execute(delete(bookings).where(bookings.c.tenant_id == tenant_id))
+            c.execute(delete(alerts).where(alerts.c.tenant_id == tenant_id))
+            c.execute(delete(runs).where(runs.c.tenant_id == tenant_id))
+            c.execute(delete(schedules).where(schedules.c.tenant_id == tenant_id))
+            c.execute(delete(connectors).where(connectors.c.tenant_id == tenant_id))
+            c.execute(delete(tokens).where(tokens.c.tenant_id == tenant_id))
+            if user_ids:
+                c.execute(delete(auth.sessions).where(auth.sessions.c.user_id.in_(user_ids)))
+            self._audit(c, tenant_id, user.id, "workspace_deleted",
+                        {"runs": len(run_ids), "blobs": len(n_blobs), "users": len(user_ids), "by": user.email})
+            c.execute(update(audit).where(audit.c.tenant_id == tenant_id).values(user_id=None))
+            c.execute(delete(users).where(users.c.tenant_id == tenant_id))
+            c.execute(update(tenants).where(tenants.c.id == tenant_id)
+                      .values(name="deleted workspace", config_json="{}", data_key=secrets.token_bytes(32)))
+
     # ---- bookings (LEA-69)
     def bookings(self, tenant_id: int, run_id: str) -> dict:
         with self.engine.begin() as c:
@@ -809,6 +849,26 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
         except ValueError as e:
             return page(request, "run.html", **review_context(u.tenant_id, run_id), error=str(e))
         return RedirectResponse(f"/runs/{run_id}#review", status_code=303)
+
+    @app.post("/runs/{run_id}/delete")
+    def delete_run(request: Request, run_id: str, confirm: str = Form("")):
+        u = owner(request)
+        if confirm != "delete":
+            return page(request, "run.html", **review_context(u.tenant_id, run_id), error='Type "delete" to confirm.')
+        try:
+            meta = store.delete_run(u.tenant_id, u, run_id)
+        except ValueError as e:
+            return page(request, "run.html", **review_context(u.tenant_id, run_id), error=str(e))
+        return dashboard(request, u, notice=f"Run {meta['id']} ({meta['period']}) and its files are deleted.")
+
+    @app.post("/settings/delete-workspace")
+    def delete_workspace(request: Request, company: str = Form(""), password: str = Form("")):
+        u = owner(request)
+        t = store.tenant(u.tenant_id)
+        if company.strip() != t.name or not store.login(u.email, password):
+            return settings_page(request, u, error="Workspace not deleted: the company name or the password did not match.")
+        store.delete_workspace(u.tenant_id, u)
+        return set_cookie(page(request, "landing.html", notice=f"The workspace {t.name} and all its data are deleted."), request, None)
 
     @app.post("/runs/{run_id}/book")
     def book_confirmed(request: Request, run_id: str):
