@@ -1,7 +1,8 @@
 """Stripe connector (roadmap 6.2): the itemized payout reconciliation report through the Reporting API.
 
 The tenant stores a *restricted* key with "Reporting > Financial Reports: write" (permission
-`report_runs_and_report_types_write`; the Dashboard's "Data > Reports" row is Sigma and is not it).
+`report_runs_and_report_types_write`; the Dashboard's "Data > Reports" row is Sigma and is not it) plus
+"Files: read" (`file_read`): the finished report is fetched from files.stripe.com (found on the first live pull, 2026-10-11).
 The report lists every balance transaction under the payout that carried it, which is exactly what the
 engine reconciles against the bank statement. Interval: the period's first day to the data-pulled date,
 clamped to what Stripe has made available.
