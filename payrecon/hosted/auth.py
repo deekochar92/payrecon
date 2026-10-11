@@ -41,6 +41,17 @@ def password_ok(password: str) -> str | None:
     return None
 
 
+def new_token() -> str:
+    return secrets.token_urlsafe(32)
+
+
+def token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+ROLES = ("owner", "member")          # owner: everything; member: runs, review, downloads, alerts
+
+
 def now() -> datetime:
     return datetime.now(timezone.utc)
 

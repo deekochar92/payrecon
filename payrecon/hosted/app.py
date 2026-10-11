@@ -15,7 +15,7 @@ import os
 import re
 import secrets
 import tempfile
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -37,7 +37,7 @@ from ..synth import generate
 from ..web.app import TEMPLATES
 from . import auth
 from .crypto import Keyring, decrypt, encrypt
-from .db import alerts, audit, blobs, connectors, connect, decisions, runs, schedules, tenants, users
+from .db import alerts, audit, blobs, connectors, connect, decisions, runs, schedules, tenants, tokens, users
 
 SAFE_NAME = re.compile(r"[^A-Za-z0-9._-]+")
 COOKIE = "payrecon_session"
@@ -84,7 +84,7 @@ class Store:
     def login(self, email: str, password: str) -> str | None:
         with self.engine.begin() as c:
             u = c.execute(select(users).where(users.c.email == email)).first()
-            if not u or not auth.verify_password(password, u.password_hash):
+            if not u or u.role == "removed" or not auth.verify_password(password, u.password_hash):
                 if u:
                     self._audit(c, u.tenant_id, u.id, "login_failed", {}, ok=False)
                 return None
@@ -107,7 +107,116 @@ class Store:
     def owner_id(self, tenant_id: int) -> int:
         """The workspace's first user: the scheduler acts in that name (runs.created_by is NOT NULL on live databases)."""
         with self.engine.begin() as c:
-            return c.execute(select(users.c.id).where(users.c.tenant_id == tenant_id).order_by(users.c.id)).scalar_one()
+            return c.execute(select(users.c.id).where(users.c.tenant_id == tenant_id, users.c.role != "removed")
+                             .order_by(users.c.role != "owner", users.c.id)).scalars().first()
+
+    # ---- password reset, invitations, members (LEA-74 / LEA-73)
+    RESET_HOURS, INVITE_DAYS = 2, 7
+
+    def _issue_token(self, c, kind: str, tenant_id: int, user_id: int | None, email: str, role: str, ttl: timedelta) -> str:
+        tok = auth.new_token()
+        c.execute(insert(tokens).values(token_hash=auth.token_hash(tok), kind=kind, tenant_id=tenant_id, user_id=user_id,
+                                        email=email, role=role, created_at=_now(), expires_at=_now() + ttl))
+        return tok
+
+    def _take_token(self, c, kind: str, tok: str, consume: bool):
+        """The token row if it is of `kind`, unexpired and unused; marks it used when `consume`."""
+        row = c.execute(select(tokens).where(tokens.c.token_hash == auth.token_hash(tok), tokens.c.kind == kind)).first()
+        if not row or row.used_at is not None:
+            return None
+        exp = row.expires_at if row.expires_at.tzinfo else row.expires_at.replace(tzinfo=timezone.utc)
+        if exp < _now():
+            return None
+        if consume:
+            c.execute(update(tokens).where(tokens.c.token_hash == row.token_hash).values(used_at=_now()))
+        return row
+
+    def request_reset(self, email: str) -> str | None:
+        """A reset token for the account, or None when there is no such account (the page says the same either way)."""
+        with self.engine.begin() as c:
+            u = c.execute(select(users).where(users.c.email == email)).first()
+            if not u:
+                return None
+            self._audit(c, u.tenant_id, u.id, "reset_requested", {})
+            return self._issue_token(c, "reset", u.tenant_id, u.id, email, u.role, timedelta(hours=self.RESET_HOURS))
+
+    def reset_password(self, tok: str, password: str) -> str | None:
+        """Sets the password, signs the user out everywhere, returns a fresh session token; None when the link is bad."""
+        with self.engine.begin() as c:
+            row = self._take_token(c, "reset", tok, consume=True)
+            if not row:
+                return None
+            c.execute(update(users).where(users.c.id == row.user_id).values(password_hash=auth.hash_password(password)))
+            c.execute(delete(auth.sessions).where(auth.sessions.c.user_id == row.user_id))
+            self._audit(c, row.tenant_id, row.user_id, "password_reset", {})
+            return auth.new_session(c, row.user_id)
+
+    def invite(self, tenant_id: int, by_user, email: str, role: str) -> str:
+        if role not in auth.ROLES:
+            raise ValueError("unknown role")
+        with self.engine.begin() as c:
+            if c.execute(select(users.c.id).where(users.c.email == email)).first():
+                raise ValueError("that email already has an account")
+            self._audit(c, tenant_id, by_user.id, "invited", {"email": email, "role": role})
+            return self._issue_token(c, "invite", tenant_id, by_user.id, email, role, timedelta(days=self.INVITE_DAYS))
+
+    def invitation(self, tok: str) -> dict | None:
+        with self.engine.begin() as c:
+            row = self._take_token(c, "invite", tok, consume=False)
+            if not row:
+                return None
+            t = c.execute(select(tenants.c.name).where(tenants.c.id == row.tenant_id)).scalar_one()
+            by = c.execute(select(users.c.email).where(users.c.id == row.user_id)).scalar() or ""
+            return {"email": row.email, "role": row.role, "company": t, "by": by}
+
+    def accept_invite(self, tok: str, password: str) -> str | None:
+        with self.engine.begin() as c:
+            row = self._take_token(c, "invite", tok, consume=True)
+            if not row:
+                return None
+            try:
+                uid = c.execute(insert(users).values(tenant_id=row.tenant_id, email=row.email, role=row.role,
+                                                     password_hash=auth.hash_password(password), created_at=_now())).inserted_primary_key[0]
+            except IntegrityError:
+                raise ValueError("that email already has an account")
+            self._audit(c, row.tenant_id, uid, "invite_accepted", {"role": row.role})
+            return auth.new_session(c, uid)
+
+    def members(self, tenant_id: int) -> list[dict]:
+        with self.engine.begin() as c:
+            rows = c.execute(select(users.c.id, users.c.email, users.c.role, users.c.created_at)
+                             .where(users.c.tenant_id == tenant_id, users.c.role != "removed").order_by(users.c.id)).all()
+            pending = c.execute(select(tokens.c.email, tokens.c.role, tokens.c.expires_at)
+                                .where(tokens.c.tenant_id == tenant_id, tokens.c.kind == "invite",
+                                       tokens.c.used_at.is_(None), tokens.c.expires_at > _now())
+                                .order_by(tokens.c.created_at)).all()
+        return ([dict(r._mapping) for r in rows]
+                + [{"id": None, "email": r.email, "role": r.role, "pending": True, "expires_at": r.expires_at} for r in pending])
+
+    def set_member(self, tenant_id: int, by_user, user_id: int, role: str | None = None, remove: bool = False) -> None:
+        """Change a member's role or remove them. The last owner can neither be demoted nor removed."""
+        with self.engine.begin() as c:
+            target = c.execute(select(users).where(users.c.id == user_id, users.c.tenant_id == tenant_id)).first()
+            if not target:
+                raise ValueError("no such member")
+            owners = c.execute(select(users.c.id).where(users.c.tenant_id == tenant_id, users.c.role == "owner")).all()
+            if target.role == "owner" and len(owners) == 1 and (remove or role != "owner"):
+                raise ValueError("the workspace needs at least one owner")
+            if remove:
+                c.execute(delete(auth.sessions).where(auth.sessions.c.user_id == user_id))
+                c.execute(update(users).where(users.c.id == user_id)
+                          .values(email=f"removed-{user_id}@{secrets.token_hex(4)}.invalid", password_hash="!", role="removed"))
+                self._audit(c, tenant_id, by_user.id, "member_removed", {"email": target.email})
+            else:
+                if role not in auth.ROLES:
+                    raise ValueError("unknown role")
+                c.execute(update(users).where(users.c.id == user_id).values(role=role))
+                self._audit(c, tenant_id, by_user.id, "role_changed", {"email": target.email, "role": role})
+
+    def emails(self, tenant_id: int) -> list[str]:
+        with self.engine.begin() as c:
+            return [r.email for r in c.execute(select(users.c.email).where(users.c.tenant_id == tenant_id,
+                                                                            users.c.role != "removed")).all()]
 
     def config(self, tenant_id: int) -> Config:
         return Config.from_dict(json.loads(self.tenant(tenant_id).config_json))
@@ -331,14 +440,18 @@ class Store:
         return decrypt(self._fernet(tenant_id), row.secret).decode(), json.loads(row.settings_json)
 
 
-def create_hosted_app(database_url: str | None = None, secret: str | None = None, scheduler: bool = False) -> FastAPI:
+def create_hosted_app(database_url: str | None = None, secret: str | None = None, scheduler: bool = False,
+                      mailer=None) -> FastAPI:
     database_url = database_url or os.environ.get("DATABASE_URL", "sqlite:///payrecon_hosted.db")
     secret = secret or os.environ.get("PAYRECON_SECRET") or ""
     if not secret:
         raise RuntimeError("PAYRECON_SECRET is not set (any long random string; it encrypts every tenant's data)")
     store = Store(database_url, secret)
+    from .mail import Mailer, alerts_text, invite_text, public_url, reset_text
+    mailer = mailer or Mailer()
+    store.mailer = mailer
     app = FastAPI(title="payrecon", docs_url=None, redoc_url=None)
-    app.state.store = store
+    app.state.store, app.state.mailer = store, mailer
     if scheduler:
         from .schedule import start_scheduler
         app.state.scheduler = start_scheduler(store)
@@ -358,9 +471,16 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
 
     def current_user(request: Request):
         u = store.user(request.cookies.get(COOKIE))
-        if not u:
+        if not u or u.role == "removed":
             raise HTTPException(303, headers={"Location": "/login"})
         request.state.user = u
+        return u
+
+    def owner(request: Request):
+        """Settings, connectors, schedule and members are the owner's; members run, review and download."""
+        u = current_user(request)
+        if u.role != "owner":
+            raise HTTPException(403, "only a workspace owner can change this")
         return u
 
     @app.middleware("http")
@@ -441,6 +561,81 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
         if not token:
             return page(request, "login.html", error="Email or password is wrong.", email=email)
         return set_cookie(RedirectResponse("/", status_code=303), request, token)
+
+    # ---- password reset (LEA-74)
+    @app.get("/forgot", response_class=HTMLResponse)
+    def forgot_form(request: Request):
+        return page(request, "forgot.html", mail=mailer.configured)
+
+    @app.post("/forgot")
+    def forgot(request: Request, email: str = Form(...)):
+        email = email.strip().lower()
+        tok = store.request_reset(email)
+        if tok:
+            link = f"{public_url(request)}/reset/{tok}"
+            mailer.send(email, "Reset your payrecon password", reset_text(link, Store.RESET_HOURS))
+        return page(request, "forgot.html", sent=True, email=email, mail=mailer.configured)
+
+    @app.get("/reset/{tok}", response_class=HTMLResponse)
+    def reset_form(request: Request, tok: str):
+        return page(request, "reset.html", tok=tok)
+
+    @app.post("/reset/{tok}")
+    def reset(request: Request, tok: str, password: str = Form(...)):
+        if msg := auth.password_ok(password):
+            return page(request, "reset.html", tok=tok, error=msg)
+        session = store.reset_password(tok, password)
+        if not session:
+            return page(request, "reset.html", tok=tok, error="This link is invalid or has expired. Ask for a new one.")
+        return set_cookie(RedirectResponse("/", status_code=303), request, session)
+
+    # ---- invitations (LEA-73)
+    @app.get("/invite/{tok}", response_class=HTMLResponse)
+    def invite_form(request: Request, tok: str):
+        inv = store.invitation(tok)
+        if not inv:
+            return page(request, "invite.html", tok=tok, error="This invitation is invalid, used or expired. Ask the workspace owner for a new one.")
+        return page(request, "invite.html", tok=tok, inv=inv)
+
+    @app.post("/invite/{tok}")
+    def invite_accept(request: Request, tok: str, password: str = Form(...)):
+        inv = store.invitation(tok)
+        if not inv:
+            return page(request, "invite.html", tok=tok, error="This invitation is invalid, used or expired.")
+        if msg := auth.password_ok(password):
+            return page(request, "invite.html", tok=tok, inv=inv, error=msg)
+        try:
+            session = store.accept_invite(tok, password)
+        except ValueError as e:
+            return page(request, "invite.html", tok=tok, inv=inv, error=str(e))
+        return set_cookie(RedirectResponse("/", status_code=303), request, session)
+
+    @app.post("/settings/invite")
+    def settings_invite(request: Request, email: str = Form(...), role: str = Form("member")):
+        u = owner(request)
+        email = email.strip().lower()
+        if "@" not in email:
+            return settings_page(request, u, error="A valid email is required.")
+        try:
+            tok = store.invite(u.tenant_id, u, email, role)
+        except ValueError as e:
+            return settings_page(request, u, error=str(e))
+        link = f"{public_url(request)}/invite/{tok}"
+        delivered = mailer.send(email, f"You are invited to {store.tenant(u.tenant_id).name} on payrecon",
+                                invite_text(store.tenant(u.tenant_id).name, u.email, link, Store.INVITE_DAYS))
+        if delivered:
+            return settings_page(request, u, saved=True, notice=f"Invitation sent to {email}.")
+        return settings_page(request, u, saved=True, invite_link=link,
+                             notice=f"Email is not set up on this server: send {email} this link yourself.")
+
+    @app.post("/settings/members/{user_id}")
+    def settings_member(request: Request, user_id: int, role: str = Form(""), remove: str = Form("")):
+        u = owner(request)
+        try:
+            store.set_member(u.tenant_id, u, user_id, role=role or None, remove=bool(remove))
+        except ValueError as e:
+            return settings_page(request, u, error=str(e))
+        return settings_page(request, u, saved=True)
 
     @app.post("/logout")
     def logout(request: Request):
@@ -606,12 +801,13 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
         exact_conn = store.connector(u.tenant_id, "exact")
         return page(request, "settings.html", cfg=cfg, account_keys=ACCOUNT_KEYS, tenant=store.tenant(u.tenant_id),
                     stripe=store.connector(u.tenant_id, "stripe"), schedule=store.schedule(u.tenant_id),
-                    exact=exact_conn[1] if exact_conn else None, exact_configured=ex.configured(), **ctx)
+                    exact=exact_conn[1] if exact_conn else None, exact_configured=ex.configured(),
+                    members=store.members(u.tenant_id), mail=mailer.configured, roles=auth.ROLES, **ctx)
 
     @app.post("/settings/schedule")
     def settings_schedule(request: Request, monthly_enabled: str = Form(""), monthly_day: int = Form(3),
                           daily_enabled: str = Form("")):
-        u = current_user(request)
+        u = owner(request)
         if (monthly_enabled or daily_enabled) and not store.connector(u.tenant_id, "stripe"):
             return settings_page(request, u, error="Connect Stripe first: the schedule pulls its report.")
         store.save_schedule(u.tenant_id, u.id, bool(monthly_enabled), monthly_day, bool(daily_enabled))
@@ -623,7 +819,7 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
 
     @app.post("/settings")
     async def settings_save(request: Request):
-        u = current_user(request)
+        u = owner(request)
         form = await request.form()
         g = lambda k, default="": (form.get(k) or default).strip()  # noqa: E731
         base = Config()          # a blank field keeps the default: the engine needs every account
@@ -658,7 +854,7 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
 
     @app.post("/settings/stripe")
     def settings_stripe(request: Request, stripe_key: str = Form(""), remove: str = Form("")):
-        u = current_user(request)
+        u = owner(request)
         key = stripe_key.strip()
         if remove:
             store.set_connector(u.tenant_id, u.id, "stripe", None, {})
@@ -697,7 +893,7 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
 
     @app.get("/connect/exact")
     def connect_exact(request: Request):
-        u = current_user(request)
+        u = owner(request)
         if not ex.configured():
             return settings_page(request, u, error="Exact Online is not configured on this server (EXACT_CLIENT_ID / EXACT_CLIENT_SECRET).")
         state = ex.new_state()
@@ -708,7 +904,7 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
 
     @app.get("/connect/exact/callback")
     def exact_callback(request: Request, code: str = "", state: str = "", error: str = ""):
-        u = current_user(request)
+        u = owner(request)
         expected = request.cookies.get("exact_state", "")
         if error or not code or expected != f"{state}:{u.id}":
             store.log(u.tenant_id, u.id, "exact_connect_failed", {"error": error or "state mismatch"}, ok=False)
@@ -734,7 +930,7 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
 
     @app.post("/settings/exact")
     def settings_exact(request: Request, division: str = Form(""), remove: str = Form(""), refresh_accounts: str = Form("")):
-        u = current_user(request)
+        u = owner(request)
         if remove:
             store.set_connector(u.tenant_id, u.id, "exact", None, {})
             return settings_page(request, u, saved=True)

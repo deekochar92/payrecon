@@ -51,6 +51,7 @@ Without the salt, a token cannot be turned back into a reference. The salt must 
 | --- | --- | --- | --- |
 | Vercel Inc. | Hosts the demonstration page | Synthetic data only; visitor IP in standard access logs | EU (Frankfurt) function region; Vercel's own logging per its DPA |
 | Render Services Inc. | Hosts the workspace (container and Postgres) | Encrypted tenant data, access logs | Frankfurt region; Render's DPA |
+| [email provider, EU: e.g. Postmark or Scaleway TEM] | Sends sign-in, invitation and alert emails | Email addresses of workspace users, alert sentences (no file content) | [region]; [provider's DPA] |
 | GitHub (Microsoft) | Source code, tests, the Stripe seeding workflow | Code, synthetic fixtures, Stripe sandbox ids | Per GitHub's DPA |
 | Stripe | Sandbox for generating test data | No customer data | n/a |
 

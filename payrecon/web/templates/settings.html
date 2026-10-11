@@ -3,7 +3,9 @@
 {% block content %}
 <h1>Settings · {{ tenant.name }}</h1>
 {% if error %}<div class="error">{{ error }}</div>{% endif %}
-{% if saved %}<p class="ok">Saved.</p>{% endif %}
+{% if saved %}<p class="ok">{{ notice or 'Saved.' }}</p>{% endif %}
+{% if invite_link %}<p class="card" style="word-break:break-all"><code>{{ invite_link }}</code></p>{% endif %}
+{% if user.role != 'owner' %}<p class="muted">You are a member of this workspace: settings are shown for reference and can be changed by an owner.</p>{% endif %}
 
 <h2>Chart of accounts</h2>
 <p class="muted">The ledger accounts the engine reads from and proposes entries to. These are the defaults of a Dutch chart; change them to match your administration. Applies to runs created after saving.</p>
@@ -33,6 +35,22 @@
   <label style="display:flex;gap:8px;align-items:center;margin-top:12px"><input type="checkbox" name="csv_header_row" value="1" {% if cfg.csv_header_row %}checked{% endif %} style="min-width:0"> Import file has a header row (Exact's wizard reads line 1 as data: keep this off)</label>
   <button type="submit">Save</button>
 </form>
+
+<h2>Team</h2>
+<p class="muted">Owners change settings, connections and members; members run reconciliations, review breaks and download files. Everyone's actions are in the audit log by email.</p>
+<table style="max-width:640px"><thead><tr><th>Email</th><th>Role</th><th></th></tr></thead><tbody>
+{% for m in members %}<tr><td>{{ m.email }}{% if m.pending %} <span class="muted">invited, expires {{ m.expires_at.strftime('%-d %b') }}</span>{% endif %}</td>
+<td>{% if m.id and user.role == 'owner' and m.id != user.id %}<form method="post" action="/settings/members/{{ m.id }}" style="margin:0;display:inline"><select name="role" onchange="this.form.submit()" style="min-width:0">{% for r in roles %}<option value="{{ r }}" {% if r == m.role %}selected{% endif %}>{{ r }}</option>{% endfor %}</select></form>{% else %}{{ m.role }}{% endif %}</td>
+<td>{% if m.id and user.role == 'owner' and m.id != user.id %}<form method="post" action="/settings/members/{{ m.id }}" style="margin:0"><button name="remove" value="1" class="secondary" style="margin:0;padding:3px 8px;font-size:12px">Remove</button></form>{% endif %}</td></tr>{% endfor %}
+</tbody></table>
+{% if user.role == 'owner' %}
+<form class="card" method="post" action="/settings/invite" style="max-width:640px">
+  <div class="row"><div><label for="inv_email">Invite a colleague by email</label><input id="inv_email" type="email" name="email" required></div>
+  <div><label for="inv_role">Role</label><select id="inv_role" name="role">{% for r in roles %}<option value="{{ r }}" {% if r == 'member' %}selected{% endif %}>{{ r }}</option>{% endfor %}</select></div></div>
+  <button type="submit">Send invitation</button>
+  {% if not mail %}<p class="muted">Email is not set up on this server: the invitation link is shown here for you to pass on.</p>{% endif %}
+</form>
+{% endif %}
 
 <h2>Exact Online connection</h2>
 {% if exact %}

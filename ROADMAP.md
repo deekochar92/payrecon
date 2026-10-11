@@ -54,7 +54,7 @@ Owner decision 2026-10-09: build the product end to end ahead of the Phase 5/6 g
 - [ ] 6.1 Hosted multi-tenant version: accounts, tenant isolation, encrypted storage, audit log
   - [x] `payrecon/hosted/`: sign-up/login (scrypt, server-side sessions), one tenant per company, runs and blobs scoped by tenant, per-tenant Fernet data key wrapped by `PAYRECON_SECRET`, audit table, settings screen for the chart of accounts, `Dockerfile` + `render.yaml`; tests in `tests/test_hosted.py` (isolation, encryption at rest, wrong-secret refusal, CSRF origin check)
   - [x] owner created the Render blueprint: live at https://payrecon-ot7p.onrender.com (2026-10-09; first deploy raced the database, fixed by waiting at startup). Owner to confirm `PAYRECON_SECRET` is backed up.
-  - [ ] user management: invitations, password reset, email (sign-up only today: one user per workspace)
+  - [x] user management (Linear LEA-73/74, 2026-10-11): owner and member roles, invitations by email link (7 days, single use), password reset by link (2 hours, single use, signs out other sessions), remove a member, last-owner rule; email through any SMTP relay via `PAYRECON_SMTP_URL` / `PAYRECON_MAIL_FROM` / `PAYRECON_PUBLIC_URL`, with an on-screen fallback for the invitation link when the server has no email. Owner: create the provider account and set the three variables on Render.
 - [ ] 6.2 API connectors: Stripe Reporting API, Mollie Settlements API, Adyen report download
   - [x] Stripe: restricted key stored encrypted per tenant (Settings), report pulled for the period at run time (`payrecon/hosted/stripe.py`)
   - [ ] Mollie (needs the live settlement export first, see 1.5), Adyen report download
@@ -66,7 +66,8 @@ Owner decision 2026-10-09: build the product end to end ahead of the Phase 5/6 g
 - [ ] 6.5 LLM layer for unexplained items and the month-end summary, through an EU endpoint. The LLM never produces booked numbers.
 - [ ] 6.6 Daily runs and alerts: missing payout, fee spike, reserve change
   - [x] schedule per tenant (Settings): monthly draft run from the Stripe report on day N, completed by uploading bank + ledger; daily Stripe check raising keyed alerts (fee-rate jump ≥20% and ≥0.2pp, new disputes, reserves/adjustments) shown on the workspace page; "Check Stripe now" button; scheduler thread in the web process, idempotent per tenant and day (`payrecon/hosted/schedule.py`)
-  - [ ] missing-payout alert needs bank data: comes with a bank connector or the completed run; email delivery of alerts comes with the operations item (no email yet)
+  - [x] email delivery (LEA-67, 2026-10-11): new alerts and the draft-ready notice go to every member as one digest per scheduler pass, once the server has email
+  - [ ] missing-payout alert needs bank data: comes with a bank connector or the completed run
 
 ## Phase 7: Scale (technical part)
 - [ ] 7.2 Pricing page and self-serve sign-up with a trial on the customer's own files

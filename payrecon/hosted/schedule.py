@@ -10,7 +10,8 @@ Two jobs per tenant, both driven by the Stripe connector (other PSPs and the ban
   (reserves, adjustments). Each alert is raised once (keyed), listed on the workspace page, and marked seen.
 
 The scheduler is one thread in the web process ticking every few minutes. It is idempotent per tenant and
-day, so two instances or a restart cannot double-run. Alerts are in-app only until email exists.
+day, so two instances or a restart cannot double-run. New alerts (and a new draft) are emailed once per tenant
+and tick to every member, as one digest, when the server has email (mail.py); otherwise in-app only.
 """
 from __future__ import annotations
 
@@ -112,25 +113,45 @@ def monthly_draft(store, tenant_id: int, today: date, fetch) -> dict | None:
     return meta
 
 
+def notify(store, tenant_id: int, messages: list[str]) -> int:
+    """One digest email to every member of the tenant; returns how many were sent. No tenant data, only the
+    alert sentences (amounts and references of PSP lines, never ledger or bank content) and a link."""
+    mailer = getattr(store, "mailer", None)
+    if not mailer or not mailer.configured or not messages:
+        return 0
+    from .mail import alerts_text, public_url
+    company = store.tenant(tenant_id).name
+    n = 0
+    for email in store.emails(tenant_id):
+        n += bool(mailer.send(email, f"payrecon: {len(messages)} new alert(s) for {company}",
+                              alerts_text(company, messages, public_url())))
+    store.log(tenant_id, None, "alerts_emailed", {"alerts": len(messages), "recipients": n})
+    return n
+
+
 def tick(store, now: datetime | None = None, fetch=None) -> dict:
     """One scheduler pass over all tenants. Returns what it did, for logs and tests."""
     from .stripe import fetch_report
     fetch = fetch or fetch_report
     now = now or datetime.now(timezone.utc)
     today = now.date()
-    done = {"drafts": [], "checks": [], "errors": []}
+    done = {"drafts": [], "checks": [], "errors": [], "emails": 0}
     for sch in store.schedules_due(today):
         tid = sch["tenant_id"]
+        messages = []
         try:
             if sch["monthly_due"]:
                 meta = monthly_draft(store, tid, today, fetch)
                 store.mark_schedule(tid, monthly_period=f"{previous_month(today)[0]:%Y-%m}")
                 if meta:
                     done["drafts"].append(meta["id"])
+                    messages.append(f"The Stripe report for {meta['period']} is in: complete the draft with the bank statement and ledger.")
             if sch["daily_due"]:
                 new = daily_check(store, tid, today, fetch)
                 store.mark_schedule(tid, daily_date=today.isoformat())
                 done["checks"].append((tid, len(new)))
+                messages += [a["message"] for a in new]
+            done["emails"] += notify(store, tid, messages)
         except Exception as e:  # noqa: BLE001 - one tenant's failure must not stop the others
             done["errors"].append((tid, str(e)))
             store.log(tid, None, "schedule_failed", {"error": str(e)}, ok=False)

@@ -106,6 +106,19 @@ alerts = Table(
     Column("seen_at", DateTime(timezone=True), nullable=True),
 )
 
+tokens = Table(                                               # password resets and invitations (LEA-74/73)
+    "tokens", metadata,
+    Column("token_hash", String(64), primary_key=True),           # sha256 of the token in the link; the link is never stored
+    Column("kind", String(10), nullable=False),                   # reset | invite
+    Column("tenant_id", Integer, ForeignKey("tenants.id"), nullable=False, index=True),
+    Column("user_id", Integer, ForeignKey("users.id"), nullable=True),   # reset: the user; invite: who invited
+    Column("email", String(320), nullable=False),
+    Column("role", String(20), nullable=False, default="member"),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("expires_at", DateTime(timezone=True), nullable=False),
+    Column("used_at", DateTime(timezone=True), nullable=True),
+)
+
 audit = Table(
     "audit", metadata,
     Column("id", Integer, primary_key=True),

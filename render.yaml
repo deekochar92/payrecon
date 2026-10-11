@@ -23,6 +23,14 @@ services:
         sync: false
       - key: EXACT_COUNTRY
         value: nl
+      # Transactional email (LEA-74): any SMTP relay at an EU provider; set by the owner in the Render dashboard.
+      # Without them the app runs, and invitation links are shown on screen instead of emailed.
+      - key: PAYRECON_SMTP_URL
+        sync: false
+      - key: PAYRECON_MAIL_FROM
+        sync: false
+      - key: PAYRECON_PUBLIC_URL
+        value: https://payrecon-ot7p.onrender.com
 databases:
   - name: payrecon-db
     region: frankfurt
