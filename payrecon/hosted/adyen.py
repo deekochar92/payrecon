@@ -79,12 +79,12 @@ def fetch_period(creds: dict, settings: dict, start: date, end: date, fetch=None
     fetch = fetch or download
     env, ma = settings["environment"], settings["merchant_account"]
     batch = int(settings.get("next_batch") or settings.get("first_batch") or 1)
-    parts, new_next, seen = [], batch, 0
+    parts, new_next, seen, last_seen = [], batch, 0, None
     for _ in range(MAX_BATCHES):
         data = fetch(env, ma, batch, creds["username"], creds["password"])
         if data is None:
             break
-        seen += 1
+        seen, last_seen = seen + 1, batch
         span = batch_dates(data)
         if span and span[1] < start:
             new_next = batch + 1                   # entirely before the period: never needed again
@@ -98,7 +98,7 @@ def fetch_period(creds: dict, settings: dict, start: date, end: date, fetch=None
                          f"check the merchant account and the first batch number")
     if not parts:
         raise AdyenError(f"no Adyen batch has rows between {start} and {end}")
-    return merge(parts), {**settings, "next_batch": new_next, "last_seen_batch": batch - 1}
+    return merge(parts), {**settings, "next_batch": new_next, "last_seen_batch": last_seen}
 
 
 def check(creds: dict, settings: dict, fetch=None) -> dict:

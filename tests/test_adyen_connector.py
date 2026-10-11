@@ -52,7 +52,7 @@ def test_url_merge_and_period_walk():
     assert {l.payout_id for l in lines} == {"adyen-batch-11", "adyen-batch-12"}
     # next time the walk starts at 11; nothing in a later period yet
     with pytest.raises(ad.AdyenError, match="no Adyen batch has rows"):
-        ad.fetch_period(creds, new, date(2026, 10, 1), date(2026, 10, 31), fetch=fetch)
+        ad.fetch_period(creds, new, date(2026, 12, 1), date(2026, 12, 31), fetch=fetch)   # batch 14 ends in November
     with pytest.raises(ad.AdyenError, match="no settlement report at batch 99"):
         ad.fetch_period(creds, {**settings, "first_batch": 99}, date(2026, 7, 1), date(2026, 7, 31), fetch=fetch)
     info = ad.check(creds, settings, fetch=fetch)
@@ -107,15 +107,15 @@ def test_settings_and_run_with_adyen(tmp_path, monkeypatch):
     c.post("/settings/stripe", data={"stripe_key": "rk_test_abc123"})
     c.post("/settings/schedule", data={"monthly_enabled": "1", "monthly_day": "3"})
     stripe_csv = (tmp_path / "m" / "stripe_payout_reconciliation.csv").read_bytes()
-    batches[8] = shifted(8, 2026, 10)                       # October has a batch; August already has a run
-    done = sch.tick(store, datetime(2026, 11, 3, 9, tzinfo=timezone.utc), lambda k, s, e: stripe_csv)
-    draft = store.run_meta(1, done["drafts"][0])
-    assert draft["draft"] and draft["period"] == "2026-10" and sorted(f["kind"] for f in draft["files"]) == ["adyen", "stripe"]
-    # a PSP that cannot be pulled does not stop the month: draft without it, plus a keyed alert
-    c.post("/settings/schedule", data={"monthly_enabled": "1", "monthly_day": "3"})
+    # a PSP that cannot be pulled does not stop the month: draft without it, plus a keyed alert (no batch for November)
     done = sch.tick(store, datetime(2026, 12, 3, 9, tzinfo=timezone.utc), lambda k, s, e: stripe_csv)
     draft = store.run_meta(1, done["drafts"][0])
-    assert draft["period"] == "2026-11" and [f["kind"] for f in draft["files"]] == ["stripe"]
+    assert draft["draft"] and draft["period"] == "2026-11" and [f["kind"] for f in draft["files"]] == ["stripe"]
     assert any(a["kind"] == "fetch_failed" and "Adyen report for 2026-11" in a["message"] for a in store.alerts(1))
+    # October has a batch (August already has a run, so the scheduler would skip it)
+    batches[8] = shifted(8, 2026, 10)
+    done = sch.tick(store, datetime(2026, 11, 3, 9, tzinfo=timezone.utc), lambda k, s, e: stripe_csv)
+    draft = store.run_meta(1, done["drafts"][0])
+    assert draft["period"] == "2026-10" and sorted(f["kind"] for f in draft["files"]) == ["adyen", "stripe"]
     c.post("/settings/adyen", data={"remove": "1"})
     assert store.connector(1, "adyen") is None
