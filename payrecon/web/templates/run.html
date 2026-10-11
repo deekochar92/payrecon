@@ -50,6 +50,14 @@
 </tbody></table>{% endif %}
 {% if context.carried %}<p class="muted" style="margin-top:10px">{{ context.carried | length }} break(s) below were already raised last month ({{ context.carried | map(attribute='previous_status') | list | join(', ') }}); they are marked <b>also last month</b>.</p>{% endif %}
 {% endif %}
+{% if ai_available is defined and (ai or ai_available) %}
+<h2 id="summary">Month-end summary <span class="muted">· written by an AI model from the engine's figures</span></h2>
+{% if ai %}
+{% if ai.summary %}<p>{{ ai.summary }}</p>{% else %}<p class="muted">The model's summary mentioned an amount that is not in the engine's figures and was not shown.</p>{% endif %}
+<p class="muted">{{ ai.hypotheses | length }} of {{ ai.unexplained }} unexplained item(s) have a hypothesis below.{% if ai.dropped %} {{ ai.dropped | length }} text(s) were dropped because they contained numbers the engine did not produce.{% endif %} Every amount shown was checked against the engine; the model proposes nothing to book. {{ ai.usage.model }}, {{ ai.usage.input_tokens }} in / {{ ai.usage.output_tokens }} out.</p>
+{% endif %}
+{% if ai_available %}<form method="post" action="{{ base }}/explain" style="margin:0 0 12px"><button type="submit" class="secondary" style="margin:0">{{ 'Write it again' if ai else 'Write the summary' }}{% if unexplained_count %} and explain {{ unexplained_count }} unexplained item(s){% endif %}</button></form>{% endif %}
+{% endif %}
 {% if not closed and not run.draft and user.role == 'owner' %}
 <form method="post" action="{{ base }}/close" class="card" style="max-width:720px">
   <b>Close {{ run.period }}</b> <span class="muted">· {% if closable %}every break has a decision{% else %}{{ undecided }} break(s) still open{% endif %}</span>
@@ -95,7 +103,7 @@
 <tr id="b{{ loop.index }}-{{ g.cls }}" class="st-{{ st }}" data-break="{{ b.id }}" data-class="{{ b.class }}">
   <td>{{ b.psp | capitalize }}</td>
   <td class="num">€{{ "{:,.2f}".format(b.amount | float) }}</td>
-  <td>{{ b.explanation }}{% if context and context.carried %}{% for cb in context.carried if cb.id == b.id %} <span class="badge changed" title="last month: {{ cb.previous_status }}">also last month</span>{% endfor %}{% endif %}
+  <td>{{ b.explanation }}{% if ai and b.id in ai.hypotheses %}<div class="muted" style="margin-top:4px">🤖 {{ ai.hypotheses[b.id] }}</div>{% endif %}{% if context and context.carried %}{% for cb in context.carried if cb.id == b.id %} <span class="badge changed" title="last month: {{ cb.previous_status }}">also last month</span>{% endfor %}{% endif %}
     <div class="comments">{% for c in d.get("comments", []) %}<div class="comment">💬 {{ c.text }} <span class="muted">{{ c.at[:16].replace("T", " ") }}</span></div>{% endfor %}</div>
   </td>
   <td class="je">{% if b.entry %}{% for l in b.entry.lines %}{{ "Dr" if l.debit != "0.00" else "Cr" }} {{ l.account }} €{{ l.debit if l.debit != "0.00" else l.credit }}<br>{% endfor %}{% else %}—{% endif %}</td>

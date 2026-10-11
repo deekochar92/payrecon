@@ -10,7 +10,7 @@ dependencies = ["fastapi>=0.110", "uvicorn>=0.27", "jinja2>=3.1", "python-multip
 [project.optional-dependencies]
 export = []   # kept for `pip install .[export]` in docs and CI; now part of the base install
 web = []
-hosted = ["sqlalchemy>=2.0", "psycopg[binary]>=3.1", "cryptography>=41"]
+hosted = ["sqlalchemy>=2.0", "psycopg[binary]>=3.1", "cryptography>=41", "anthropic>=1.0"]
 dev = ["pytest", "httpx", "sqlalchemy>=2.0", "psycopg[binary]>=3.1", "cryptography>=41"]
 
 [tool.pytest.ini_options]

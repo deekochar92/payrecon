@@ -824,13 +824,16 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
         cur_doc = store.run_json(tenant_id, run_id)
         closure = store.closure(tenant_id, meta["period"])
         closable, undecided = pe.can_close(breaks, decs)
+        llm_blob = store.get_blob(tenant_id, run_id, "llm.json")
+        ai = json.loads(llm_blob) if llm_blob else None
         return {"run": meta, "proof": store.get_blob(tenant_id, run_id, "proof.html").decode(), "groups": groups,
                 "decisions": decs, "summary": summary(breaks, decs), "classes": CLASS_CHOICES,
                 "labels": {c.value: BREAK_LABELS[c] for c in ORDER}, "bookings": booked, "bookable": len(bookable),
                 "exact_connected": store.connector(tenant_id, "exact") is not None,
                 "context": pe.context(prev_doc, cur_doc), "previous": prev_meta,
                 "closure": closure, "closed": bool(closure and closure["run_id"] == run_id), "closable": closable,
-                "undecided": undecided, "psp_names": {"stripe": "Stripe", "mollie": "Mollie", "adyen": "Adyen"}}
+                "undecided": undecided, "psp_names": {"stripe": "Stripe", "mollie": "Mollie", "adyen": "Adyen"},
+                "ai": ai, "ai_available": lm.configured(), "unexplained_count": sum(1 for b in breaks if b["class"] == "unexplained")}
 
     def onboarding_for(user, all_runs: list[dict]) -> dict | None:
         from . import onboarding as ob
@@ -1269,6 +1272,28 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
             return settings_page(request, u, error="Workspace not deleted: the company name or the password did not match.")
         store.delete_workspace(u.tenant_id, u)
         return set_cookie(page(request, "landing.html", notice=f"The workspace {t.name} and all its data are deleted."), request, None)
+
+    # ---- LLM layer (roadmap 6.5, LEA-72)
+    from . import llm as lm
+
+    @app.post("/runs/{run_id}/explain")
+    def explain_run(request: Request, run_id: str):
+        u = current_user(request)
+        if not lm.configured():
+            return page(request, "run.html", **review_context(u.tenant_id, run_id),
+                        error="The AI summary is not enabled on this server (ANTHROPIC_API_KEY).")
+        doc = json.loads(store.get_blob(u.tenant_id, run_id, "breaks.json"))
+        try:
+            out = lm.explain(doc, store.decisions(run_id), {c.value: BREAK_LABELS[c] for c in ORDER})
+        except lm.LLMError as e:
+            store.log(u.tenant_id, u.id, "explain_failed", {"run": run_id, "error": str(e)}, ok=False)
+            return page(request, "run.html", **review_context(u.tenant_id, run_id), error=f"AI summary failed: {e}")
+        with store.engine.begin() as c:
+            c.execute(delete(blobs).where(blobs.c.tenant_id == u.tenant_id, blobs.c.run_id == run_id, blobs.c.name == "llm.json"))
+            store.put_blob(c, u.tenant_id, run_id, "llm.json", "output", json.dumps(out, default=str).encode())
+        store.log(u.tenant_id, u.id, "explained", {"run": run_id, "hypotheses": len(out["hypotheses"]),
+                                                   "dropped": len(out["dropped"]), **out["usage"]})
+        return RedirectResponse(f"/runs/{run_id}#summary", status_code=303)
 
     @app.post("/runs/{run_id}/close")
     def close_period(request: Request, run_id: str):

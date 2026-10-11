@@ -55,7 +55,7 @@ Without the salt, a token cannot be turned back into a reference. The salt must 
 | GitHub (Microsoft) | Source code, tests, the Stripe seeding workflow | Code, synthetic fixtures, Stripe sandbox ids | Per GitHub's DPA |
 | Stripe | Sandbox for generating test data | No customer data | n/a |
 
-No customer data is processed by any sub-processor today. Later (6.5): an LLM is added for prose on unexplained items and the month-end summary, through an EU endpoint; it never produces a number that gets booked, and the anonymised bundle is what it would see. That provider will be listed here before it is used.
+Optional, when enabled by [company]: the month-end summary and the hypotheses for unexplained items are written by a language model (Anthropic, Claude; [EU data residency setting]; [DPA]). It receives the figures and break explanations of one run, not the uploaded files or the ledger; it never produces a number that gets booked, and every amount in its text is checked against the engine's output before display. Listed here before first use; switched off until the key is set.
 
 ## What the product never does
 

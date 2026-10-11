@@ -29,6 +29,9 @@ services:
         sync: false
       - key: PAYRECON_MAIL_FROM
         sync: false
+      # LLM layer (roadmap 6.5): prose only, numbers checked against the engine; set by the owner, never in the repo
+      - key: ANTHROPIC_API_KEY
+        sync: false
       - key: PAYRECON_PUBLIC_URL
         value: https://payrecon-ot7p.onrender.com
 databases:
