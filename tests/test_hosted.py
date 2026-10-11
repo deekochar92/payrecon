@@ -284,6 +284,7 @@ def test_ledger_only_run_has_a_proof_and_inputs_download(app, tmp_path):
     assert {p["psp"] for p in doc["proofs"]} == {"stripe", "mollie", "adyen"}
     page = a.get(f"/runs/{run_id}").text
     assert "ledger postings" in page and f"/runs/{run_id}/inputs/exact_transactionlines.json" in page
+    assert "Ledger only." in page and "These are not errors in the ledger" in page
     d = a.get(f"/runs/{run_id}/inputs/exact_transactionlines.json")
     assert d.status_code == 200 and d.content[:1] == b"{"
     assert a.get(f"/runs/{run_id}/inputs/nope.json").status_code == 404
