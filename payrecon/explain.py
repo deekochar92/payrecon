@@ -66,6 +66,10 @@ def explain(cls: BreakClass, psp: str, f: dict) -> str:
                 f"is not yet due in the bank. No action.")
     if cls == BreakClass.MISSING_PAYOUT:
         p = f["payout"]
+        if f.get("no_bank"):   # nothing to check against: say so instead of blaming the PSP
+            return (f"{name} payout {p.payout_id} ({eur(p.amount)}) paid on {_d(p.paid_date)} was due by {_d(f['due'])}. "
+                    f"No bank statement is in this run, so its arrival could not be checked: add the bank statement "
+                    f"or read it from Exact Online's bank journal.")
         return (f"{name} payout {p.payout_id} ({eur(p.amount)}) paid on {_d(p.paid_date)} was due "
                 f"by {_d(f['due'])} and has not arrived. Contact {name}.")
     if cls == BreakClass.AMOUNT_MISMATCH:

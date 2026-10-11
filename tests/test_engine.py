@@ -69,6 +69,10 @@ def test_missing_bank_statement_marks_everything_in_transit_or_missing(month):
     res = reconcile(replace(ds, bank=[]), START, END, AS_OF)
     classes = {b.cls for b in res.breaks}
     assert BreakClass.MISSING_PAYOUT in classes
+    missing = [b for b in res.breaks if b.cls == BreakClass.MISSING_PAYOUT]
+    assert all("No bank statement is in this run" in b.explanation for b in missing)
+    with_bank = [b for b in reconcile(ds, START, END, AS_OF).breaks if b.cls == BreakClass.MISSING_PAYOUT]
+    assert all("Contact" in b.explanation for b in with_bank)
 
 
 def test_exact_csv_export_reconciles_like_the_rest_json(month, tmp_path_factory):

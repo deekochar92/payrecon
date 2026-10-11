@@ -1400,7 +1400,8 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
         if error:
             return page(request, "run.html", **ctx, error=error)
         return page(request, "run.html", **ctx, notice=f"Booked {done} entr{'y' if done == 1 else 'ies'} in Exact Online "
-                                                       f"(journal {cfg.memorial_journal}, administration {division}).")
+                                                       f"(journal {cfg.memorial_journal}, administration {division}) as open "
+                                                       f"bookings: process them in Exact to finalise, then re-check the proof.")
 
     @app.get("/runs/{run_id}/inputs/{name}")
     def download_input(request: Request, run_id: str, name: str):

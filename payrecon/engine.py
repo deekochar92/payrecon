@@ -135,7 +135,7 @@ def reconcile(ds: Dataset, period_start: date, period_end: date, as_of: date,
             due = add_business_days(p.paid_date, cfg.missing_after_business_days)
             if due < as_of:
                 add(BreakClass.MISSING_PAYOUT, "L1", p.psp, p.payout_id, p.amount, ZERO,
-                    {"payout": p, "due": due}, [p.payout_id])
+                    {"payout": p, "due": due, "no_bank": not ds.bank}, [p.payout_id])
             else:
                 add(BreakClass.IN_TRANSIT, "L1", p.psp, p.payout_id, p.amount, ZERO,
                     {"payout": p, "arrived": None}, [p.payout_id])
