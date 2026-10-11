@@ -353,10 +353,15 @@ def _entry_category(others: list[tuple[str, Decimal]], amt: Decimal, desc: str, 
     return _category("", amt, desc, cfg)
 
 
-def _reference(explicit: str, desc: str, cfg: Config) -> str:
-    """YourRef when the export has it; else the order reference found in the description."""
+def _reference(explicit: str, desc: str, cfg: Config, notes: str = "") -> str:
+    """YourRef when the export has it; else the reference payrecon wrote into the line's Notes when it booked the
+    entry ("payrecon <break id> ref:<reference>"); else the order reference found in the description."""
     if explicit.strip():
         return explicit.strip()
+    m = (re.search(r"\bref:(\S+)", notes or "")                                        # written since 2026-10-11
+         or re.search(r"payrecon \d+:(?:sale_unbooked|refund_unbooked|refund_cross_period):\w+:(\S+)", notes or ""))
+    if m:                                                                                # older bookings: the break id's key
+        return m.group(1)
     if cfg.reference_pattern:
         m = re.search(cfg.reference_pattern, desc)
         if m:
@@ -393,7 +398,8 @@ def parse_exact_transactionlines(path: str | Path, cfg: Config) -> list[LedgerPo
             out.append(LedgerPosting(
                 posting_id=f"{r.get('EntryNumber')}-{r.get('LineNumber')}", account=code,
                 date=_exact_date(r["Date"]), amount=amt, currency=r.get("Currency") or cfg.ledger_currency,
-                reference=_reference(str(r.get("YourRef") or ""), desc, cfg), description=desc, category=cat))
+                reference=_reference(str(r.get("YourRef") or ""), desc, cfg, str(r.get("Notes") or "")), description=desc,
+                category=cat))
     return out
 
 

@@ -86,6 +86,30 @@ def test_client_paginates_refreshes_and_persists_tokens(env, monkeypatch):
     assert urllib.parse.parse_qs(http.calls[0][3].decode())["grant_type"] == ["refresh_token"]
 
 
+def test_reference_comes_back_from_the_notes_payrecon_wrote(tmp_path):
+    """A booking made by payrecon (Dr clearing / Cr suspense, no YourRef, no reference pattern configured) is
+    recognised by the reference in its Notes when Exact returns it (seen live 2026-10-11: without this the two
+    booked sales came back as 'matches no PSP charge')."""
+    import json as _json
+    ms = lambda d: f"/Date({int(__import__('calendar').timegm(d.timetuple())) * 1000})/"  # noqa: E731
+    rows = [
+        {"ID": "x", "EntryID": "e9", "EntryNumber": 26900004, "LineNumber": 1, "Date": ms(date(2026, 9, 24)), "Type": 90,
+         "GLAccountCode": "1105", "AmountDC": 164.59, "Currency": "EUR", "Description": "Stripe receipt order ORD-2026092401 (match to invoice)",
+         "YourRef": None, "Notes": "payrecon 3:sale_unbooked:stripe:ORD-2026092401 ref:ORD-2026092401"},
+        {"ID": "y", "EntryID": "e9", "EntryNumber": 26900004, "LineNumber": 2, "Date": ms(date(2026, 9, 24)), "Type": 90,
+         "GLAccountCode": "1060", "AmountDC": -164.59, "Currency": "EUR", "Description": "Stripe receipt order ORD-2026092401 (match to invoice)",
+         "YourRef": None, "Notes": "payrecon 3:sale_unbooked:stripe:ORD-2026092401 ref:ORD-2026092401"},
+    ]
+    p = tmp_path / "exact_2026-09.json"
+    p.write_text(_json.dumps({"d": {"results": rows}}))
+    posts = parse_exact_transactionlines(p, Config())          # default config: no reference pattern
+    assert len(posts) == 1 and posts[0].reference == "ORD-2026092401" and str(posts[0].amount) == "164.59"
+    for r in rows:                                                      # bookings made before the ref: suffix existed
+        r["Notes"] = "payrecon 3:sale_unbooked:stripe:ORD-2026092401"
+    p.write_text(_json.dumps({"d": {"results": rows}}))
+    assert parse_exact_transactionlines(p, Config())[0].reference == "ORD-2026092401"
+
+
 def test_ledger_json_goes_through_the_real_parser(env, monkeypatch):
     ms = lambda d: f"/Date({int(__import__('calendar').timegm(d.timetuple())) * 1000})/"  # noqa: E731
     e1, e2 = "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222"

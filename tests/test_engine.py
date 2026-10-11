@@ -64,6 +64,37 @@ def test_stray_ledger_posting_surfaces_as_unexplained(month):
     assert un and sum(b.proof_effect for b in un) == Decimal("-99.99")
 
 
+def test_unreferenced_sale_posting_matches_its_charge_by_amount_and_date(month):
+    """A sale booked without the order number (by hand, or by payrecon into a ledger with no reference pattern,
+    as on the trial administration 2026-10-11) still matches when amount and date single it out. The day is made
+    busy enough that the daily-total fallback cannot explain it, so the amount + date rule has to."""
+    from collections import Counter, defaultdict
+    from payrecon.models import LineType
+    _, ds = month
+    cfg = Config()
+    acct = cfg.clearing_accounts["stripe"]
+    charges = [l for l in ds.lines if l.psp == "stripe" and l.type == LineType.CHARGE]
+    posts_by_ref = {x.reference: x for x in ds.ledger if x.account == acct and x.category == Category.SALE and x.reference}
+    by_day = defaultdict(list)
+    for c in charges:
+        if c.merchant_reference in posts_by_ref:
+            by_day[c.event_date].append(c)
+    day, cs = next((d, cs) for d, cs in sorted(by_day.items()) if len(cs) >= 6)
+    amounts = Counter(c.gross for c in cs)
+    target = next(c for c in cs if amounts[c.gross] == 1)
+    post = posts_by_ref[target.merchant_reference]
+    dropped = {posts_by_ref[c.merchant_reference].posting_id for c in cs if c is not target}        # 5+ sales unbooked
+    ledger = [replace(x, reference="") if x is post else x for x in ds.ledger if x.posting_id not in dropped]
+    base, res = reconcile(ds, START, END, AS_OF), reconcile(replace(ds, ledger=ledger), START, END, AS_OF)
+    assert len(res.breaks) == len(base.breaks) + len(dropped)
+    assert any(m.rule == "amount_date" and m.right == [post.posting_id] for m in res.matches)
+    # two charges of the same amount on the same day are not guessed at: the posting stays unexplained
+    twin = replace(target, line_id="twin", merchant_reference="ORD-TWIN")
+    res3 = reconcile(replace(ds, lines=ds.lines + [twin], ledger=ledger), START, END, AS_OF)
+    assert not any(post.posting_id in m.right for m in res3.matches)
+    assert any(b.cls == BreakClass.UNEXPLAINED and post.posting_id in b.source_ids for b in res3.breaks)
+
+
 def test_missing_bank_statement_marks_everything_in_transit_or_missing(month):
     _, ds = month
     res = reconcile(replace(ds, bank=[]), START, END, AS_OF)

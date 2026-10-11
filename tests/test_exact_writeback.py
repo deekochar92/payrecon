@@ -32,7 +32,7 @@ def test_journal_entry_body():
     assert body["JournalCode"] == "90" and body["FinancialYear"] == 2026 and body["FinancialPeriod"] == 8
     l1, l2 = body["GeneralJournalEntryLines"]
     assert l1["GLAccount"].endswith("1105") and l1["AmountFC"] == 60.0 and l2["AmountFC"] == -60.0
-    assert l1["Date"] == "2026-08-31T00:00:00" and l1["Notes"] == "payrecon 7:sale_unbooked:stripe:ORD-1005"
+    assert l1["Date"] == "2026-08-31T00:00:00" and l1["Notes"] == "payrecon 7:sale_unbooked:stripe:ORD-1005 ref:ORD-1005"
     with pytest.raises(ex.ExactError, match="1150"):
         ex.journal_entry_body(e, "90", "x", {"1105": "g"}, date(2026, 8, 31))
 
@@ -77,7 +77,7 @@ def test_book_confirmed_entries_once(tmp_path, monkeypatch):
     assert "Booked 2 entries in Exact Online (journal 90, administration 777)" in r.text
     assert len(posts) == 2
     for body, b in zip(posts, with_entry[:2]):
-        assert body["JournalCode"] == "90" and all(l["Notes"] == f"payrecon {b['id']}" for l in body["GeneralJournalEntryLines"])
+        assert body["JournalCode"] == "90" and all(l["Notes"].startswith(f"payrecon {b['id']}") for l in body["GeneralJournalEntryLines"])
         assert abs(sum(l["AmountFC"] for l in body["GeneralJournalEntryLines"])) < 1e-9, "balanced"
         want = [(l["account"], float(Decimal(l["debit"]) - Decimal(l["credit"]))) for l in b["entry"]["lines"]]
         got = [(l["GLAccount"][-4:], l["AmountFC"]) for l in body["GeneralJournalEntryLines"]]

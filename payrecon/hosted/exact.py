@@ -45,7 +45,7 @@ COUNTRIES = {"nl": "https://start.exactonline.nl", "be": "https://start.exactonl
 PAGE = 1000
 LINE_FIELDS = ("ID,EntryID,EntryNumber,LineNumber,Date,FinancialYear,FinancialPeriod,JournalCode,"
                "JournalDescription,Type,GLAccountCode,GLAccountDescription,AmountDC,AmountFC,Currency,"
-               "Description,YourRef,Status")
+               "Description,YourRef,Notes,Status")
 
 
 class ExactError(RuntimeError):
@@ -327,7 +327,8 @@ def journal_entry_body(entry, journal_code: str, break_id: str, gl_ids: dict[str
     for l in entry.lines:
         amount = l.debit - l.credit
         lines.append({"GLAccount": gl_ids[l.account], "AmountFC": float(amount), "Date": f"{d:%Y-%m-%d}T00:00:00",
-                      "Description": (l.description or entry.description)[:60], "Notes": f"payrecon {break_id}"})
+                      "Description": (l.description or entry.description)[:60],
+                      "Notes": f"payrecon {break_id}" + (f" ref:{entry.reference}" if entry.reference else "")})
     return {"JournalCode": journal_code, "FinancialYear": d.year, "FinancialPeriod": d.month,
             "GeneralJournalEntryLines": lines}
 

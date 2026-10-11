@@ -214,6 +214,25 @@ def reconcile(ds: Dataset, period_start: date, period_end: date, as_of: date,
                 matched_refs.update(c.merchant_reference for c in cs)
             else:
                 still.extend(cs)
+        # sale postings without any reference (booked by hand, or into a ledger whose settings have no reference
+        # pattern): a charge matches one when amount and date are the same and the pair is unique on that day
+        loose = defaultdict(list)
+        for x in by_cat[Category.SALE].get("", []):
+            loose[(x.date, x.amount)].append(x)
+        by_key = defaultdict(list)
+        for c in still:
+            by_key[(c.event_date, c.gross)].append(c)
+        rest = []
+        for c in still:
+            k = (c.event_date, c.gross)
+            if len(by_key[k]) == 1 and len(loose.get(k, [])) == 1:
+                x = loose[k].pop()
+                by_cat[Category.SALE][""].remove(x)
+                matched_refs.add(c.merchant_reference)
+                matches.append(Match("L3", "amount_date", psp, [c.line_id], [x.posting_id]))
+            else:
+                rest.append(c)
+        still = rest
         for c in still:
             add(BreakClass.SALE_UNBOOKED, "L3", psp, c.merchant_reference, c.gross, -c.gross,
                 {"line": c}, [c.line_id])
