@@ -33,6 +33,18 @@
 <h2 id="review">Review <span class="muted">· <span data-count="open">{{ summary.open }}</span> open · <span data-count="confirmed">{{ summary.confirmed }}</span> confirmed · <span data-count="changed">{{ summary.changed }}</span> changed · <span data-count="dismissed">{{ summary.dismissed }}</span> dismissed</span></h2>
 <p class="muted">Confirm a break as the engine classified it, change its class when you know better, or dismiss it. Amounts are never edited here; a change only re-labels the break. {% if demo %}In this demo your decisions are kept in your browser only.{% else %}Decisions are saved in this run's folder.{% endif %}</p>
 {% if error %}<div class="error">{{ error }}</div>{% endif %}
+{% if notice %}<p class="ok">{{ notice }}</p>{% endif %}
+{% if not demo and exact_connected is defined %}
+<form class="card" method="post" action="{{ base }}/book" style="max-width:720px">
+  {% if exact_connected %}
+  <b>Book in Exact Online</b> <span class="muted">· {{ bookable }} confirmed entr{{ 'y' if bookable == 1 else 'ies' }} not yet booked{% if bookings %} · {{ bookings | length }} booked{% endif %}</span>
+  <p class="muted" style="margin:6px 0 0">Posts each confirmed proposed entry as a general journal entry in the memorial journal, one per break, with the break id in the notes. Already booked entries are skipped; dismissed and re-classified breaks are never booked. Only a workspace owner can book.</p>
+  {% if bookable and user.role == 'owner' %}<button type="submit">Book {{ bookable }} confirmed entr{{ 'y' if bookable == 1 else 'ies' }}</button>{% endif %}
+  {% else %}
+  <span class="muted">Connect Exact Online under <a href="/settings">Settings</a> to book confirmed entries straight into the ledger instead of importing the CSV.</span>
+  {% endif %}
+</form>
+{% endif %}
 
 {% for g in groups %}
 <h3>{{ g.label }} <span class="muted">· {{ g.breaks | length }} · €{{ "{:,.2f}".format(g.total) }}</span></h3>
@@ -49,19 +61,20 @@
     <div class="comments">{% for c in d.get("comments", []) %}<div class="comment">💬 {{ c.text }} <span class="muted">{{ c.at[:16].replace("T", " ") }}</span></div>{% endfor %}</div>
   </td>
   <td class="je">{% if b.entry %}{% for l in b.entry.lines %}{{ "Dr" if l.debit != "0.00" else "Cr" }} {{ l.account }} €{{ l.debit if l.debit != "0.00" else l.credit }}<br>{% endfor %}{% else %}—{% endif %}</td>
-  <td><span class="badge {{ st }}">{{ st }}{% if st == "changed" %} → {{ labels.get(d.new_class, d.new_class) }}{% endif %}</span></td>
+  <td><span class="badge {{ st }}">{{ st }}{% if st == "changed" %} → {{ labels.get(d.new_class, d.new_class) }}{% endif %}</span>{% if bookings and b.id in bookings %}<br><span class="badge confirmed" title="{{ bookings[b.id].entry_id }}">booked{% if bookings[b.id].entry_number %} #{{ bookings[b.id].entry_number }}{% endif %}</span>{% endif %}</td>
   <td>
     <form method="post" action="{{ base }}/decide" class="decide">
       <input type="hidden" name="break_id" value="{{ b.id }}">
       <input name="comment" placeholder="comment (optional)" value="">
       <select name="new_class"><option value="">change to…</option>
         {% for v, l in classes %}{% if v != b.class %}<option value="{{ v }}">{{ l }}</option>{% endif %}{% endfor %}</select>
-      {% if st == "open" or demo %}
+      {% if bookings and b.id in bookings %}
+      {% elif st == "open" or demo %}
       <button name="action" value="confirm">Confirm</button>
       <button name="action" value="change" class="secondary">Change</button>
       <button name="action" value="dismiss" class="secondary">Dismiss</button>
       {% endif %}
-      {% if st != "open" or demo %}
+      {% if (st != "open" or demo) and not (bookings and b.id in bookings) %}
       <button name="action" value="reopen" class="secondary">Reopen</button>
       {% endif %}
       <button name="action" value="comment" class="secondary">Comment</button>

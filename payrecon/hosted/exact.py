@@ -5,6 +5,9 @@ What it does
   refresh single-use) are stored encrypted per tenant and rotated on every refresh.
 - division picker: the administrations the user can see; the current one is the default.
 - chart of accounts: `financial/GLAccounts`, cached in the connector settings to pre-fill the settings page.
+- write-back (Linear LEA-69): a confirmed proposed entry is posted as one `generaljournalentry/GeneralJournalEntries`
+  in the memorial journal, lines by GL account guid, the break id in every line's Notes. Exact answers with
+  EntryID and EntryNumber, which the workspace records per break so nothing is ever booked twice.
 - ledger for a period: transaction lines on the clearing accounts in the period, then the *whole* entries
   those lines belong to (the engine categorises a clearing line by its offset lines), plus one synthetic
   opening line per clearing account from `financial/ReportingBalance`. Written in the OData shape
@@ -138,9 +141,38 @@ class Exact:
                  "currency": r.get("Currency")} for r in rows]
 
     def gl_accounts(self, division: int) -> list[dict]:
-        rows = self.get(f"{division}/financial/GLAccounts", {"$select": "Code,Description,Type,TypeDescription"})
-        return sorted(({"code": str(r["Code"]).strip(), "description": r.get("Description") or "",
+        rows = self.get(f"{division}/financial/GLAccounts", {"$select": "ID,Code,Description,Type,TypeDescription"})
+        return sorted(({"code": str(r["Code"]).strip(), "description": r.get("Description") or "", "id": r.get("ID"),
                         "type": r.get("TypeDescription") or str(r.get("Type") or "")} for r in rows), key=lambda a: a["code"])
+
+    def post(self, path: str, body: dict) -> dict:
+        url = f"{self.base}/api/v1/{path}"
+        req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST")
+        req.add_header("Authorization", f"Bearer {self._ensure_token()}")
+        req.add_header("Accept", "application/json")
+        req.add_header("Content-Type", "application/json")
+        try:
+            with urllib.request.urlopen(req, timeout=120) as resp:
+                doc = json.load(resp)
+        except urllib.error.HTTPError as e:
+            body_text = e.read().decode(errors="replace")
+            try:
+                msg = json.loads(body_text)["error"]["message"]["value"]
+            except (ValueError, KeyError, TypeError):
+                msg = body_text[:300]
+            raise ExactError(f"POST {path}: HTTP {e.code}: {msg}") from None
+        except urllib.error.URLError as e:
+            raise ExactError(f"cannot reach Exact Online: {e.reason}") from None
+        d = doc.get("d", doc)
+        return d.get("results", d) if isinstance(d, dict) else d
+
+    # ---- write-back (LEA-69)
+    def book_entry(self, division: int, body: dict) -> dict:
+        """POST one general journal entry; returns {"entry_id", "entry_number"}."""
+        r = self.post(f"{division}/generaljournalentry/GeneralJournalEntries", body)
+        if isinstance(r, list):
+            r = r[0] if r else {}
+        return {"entry_id": r.get("EntryID"), "entry_number": r.get("EntryNumber")}
 
     # ---- ledger
     def _lines(self, division: int, flt: str) -> list[dict]:
@@ -183,6 +215,24 @@ def ledger_json(client: Exact, division: int, accounts: list[str], start: date, 
                      "AmountDC": bal, "AmountFC": bal, "Currency": "EUR", "Description": "Opening balance (ReportingBalance)",
                      "YourRef": None, "Status": 50, "Division": division})
     return json.dumps({"d": {"results": rows}}, indent=1).encode()
+
+
+def journal_entry_body(entry, journal_code: str, break_id: str, gl_ids: dict[str, str], period_end: date) -> dict:
+    """The GeneralJournalEntries payload for one ProposedEntry. Amounts: debit positive, credit negative
+    (AmountFC, the sign convention of Exact's own AmountDC); every line carries the break id in Notes.
+    Raises ExactError when a GL account of the entry is not in the administration's chart."""
+    missing = sorted({l.account for l in entry.lines} - set(gl_ids))
+    if missing:
+        raise ExactError(f"GL account(s) {', '.join(missing)} do not exist in this administration: create them in Exact "
+                         f"or change the account under Settings")
+    d = entry.date or period_end
+    lines = []
+    for l in entry.lines:
+        amount = l.debit - l.credit
+        lines.append({"GLAccount": gl_ids[l.account], "AmountFC": float(amount), "Date": f"{d:%Y-%m-%d}T00:00:00",
+                      "Description": (l.description or entry.description)[:60], "Notes": f"payrecon {break_id}"})
+    return {"JournalCode": journal_code, "FinancialYear": d.year, "FinancialPeriod": d.month,
+            "GeneralJournalEntryLines": lines}
 
 
 def new_state() -> str:

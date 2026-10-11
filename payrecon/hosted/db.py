@@ -119,6 +119,19 @@ tokens = Table(                                               # password resets 
     Column("used_at", DateTime(timezone=True), nullable=True),
 )
 
+bookings = Table(                                             # entries posted to the ledger (LEA-69)
+    "bookings", metadata,
+    Column("run_id", String(40), ForeignKey("runs.id"), primary_key=True),
+    Column("break_id", String(300), primary_key=True),
+    Column("tenant_id", Integer, ForeignKey("tenants.id"), nullable=False, index=True),
+    Column("target", String(20), nullable=False),                 # exact
+    Column("division", Integer, nullable=True),
+    Column("entry_id", String(60), nullable=True),                # Exact's EntryID guid
+    Column("entry_number", Integer, nullable=True),
+    Column("booked_at", DateTime(timezone=True), nullable=False),
+    Column("booked_by", Integer, ForeignKey("users.id"), nullable=False),
+)
+
 audit = Table(
     "audit", metadata,
     Column("id", Integer, primary_key=True),

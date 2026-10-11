@@ -37,7 +37,7 @@ from ..synth import generate
 from ..web.app import TEMPLATES
 from . import auth
 from .crypto import Keyring, decrypt, encrypt
-from .db import alerts, audit, blobs, connectors, connect, decisions, runs, schedules, tenants, tokens, users
+from .db import alerts, audit, blobs, bookings, connectors, connect, decisions, runs, schedules, tenants, tokens, users
 
 SAFE_NAME = re.compile(r"[^A-Za-z0-9._-]+")
 COOKIE = "payrecon_session"
@@ -345,6 +345,20 @@ class Store:
                                                             "new_class": new_class or None, "comment": bool(comment.strip())})
         return d
 
+    # ---- bookings (LEA-69)
+    def bookings(self, tenant_id: int, run_id: str) -> dict:
+        with self.engine.begin() as c:
+            rows = c.execute(select(bookings).where(bookings.c.tenant_id == tenant_id, bookings.c.run_id == run_id)).all()
+        return {r.break_id: dict(r._mapping) for r in rows}
+
+    def record_booking(self, tenant_id: int, user_id: int, run_id: str, break_id: str, target: str, division, result: dict) -> None:
+        with self.engine.begin() as c:
+            c.execute(insert(bookings).values(run_id=run_id, break_id=break_id, tenant_id=tenant_id, target=target,
+                                              division=division, entry_id=str(result.get("entry_id") or "") or None,
+                                              entry_number=result.get("entry_number"), booked_at=_now(), booked_by=user_id))
+            self._audit(c, tenant_id, user_id, "booked", {"run": run_id, "break": break_id, "target": target,
+                                                          "entry_number": result.get("entry_number"), "entry_id": result.get("entry_id")})
+
     # ---- schedules and alerts (roadmap 6.6)
     def schedule(self, tenant_id: int) -> dict:
         with self.engine.begin() as c:
@@ -512,9 +526,13 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
         groups = [{"cls": cls, "label": BREAK_LABELS[ORDER[order.index(cls)]], "breaks": bs,
                    "total": sum(Decimal(b["amount"]) for b in bs)}
                   for cls in order if (bs := [b for b in breaks if b["class"] == cls])]
+        booked = store.bookings(tenant_id, run_id)
+        bookable = [b["id"] for b in breaks if b["entry"] and b["id"] not in booked
+                    and decs.get(b["id"], {}).get("status") == "confirmed"]
         return {"run": meta, "proof": store.get_blob(tenant_id, run_id, "proof.html").decode(), "groups": groups,
                 "decisions": decs, "summary": summary(breaks, decs), "classes": CLASS_CHOICES,
-                "labels": {c.value: BREAK_LABELS[c] for c in ORDER}}
+                "labels": {c.value: BREAK_LABELS[c] for c in ORDER}, "bookings": booked, "bookable": len(bookable),
+                "exact_connected": store.connector(tenant_id, "exact") is not None}
 
     def dashboard(request: Request, user, **ctx) -> HTMLResponse:
         all_runs = store.list_runs(user.tenant_id)
@@ -783,11 +801,53 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
         valid = {b["id"] for b in json.loads(store.get_blob(u.tenant_id, run_id, "breaks.json") or b'{"breaks":[]}')["breaks"]}
         if not valid:
             raise HTTPException(404, "no such run")
+        if action != "comment" and break_id in store.bookings(u.tenant_id, run_id):
+            return page(request, "run.html", **review_context(u.tenant_id, run_id),
+                        error="This break is booked in the ledger; its decision cannot change here. Reverse the entry in Exact if it is wrong.")
         try:
             store.decide(u.tenant_id, u.id, run_id, break_id, action, new_class, comment, valid)
         except ValueError as e:
             return page(request, "run.html", **review_context(u.tenant_id, run_id), error=str(e))
         return RedirectResponse(f"/runs/{run_id}#review", status_code=303)
+
+    @app.post("/runs/{run_id}/book")
+    def book_confirmed(request: Request, run_id: str):
+        """Post every confirmed, not yet booked proposed entry to Exact Online, one entry per break, recording each
+        posting before the next so a failure half-way leaves a truthful record. Numbers come from the engine's
+        Result re-computed from the stored inputs; a decision never edits an amount."""
+        u = owner(request)
+        client, settings = exact_client(u.tenant_id)
+        if not client or not settings.get("division"):
+            return page(request, "run.html", **review_context(u.tenant_id, run_id), error="Exact Online is not connected (Settings).")
+        division = int(settings["division"])
+        gl_ids = {a["code"]: a.get("id") for a in settings.get("gl_accounts", []) if a.get("id")}
+        if not gl_ids:
+            try:
+                settings["gl_accounts"] = client.gl_accounts(division)
+                store.set_connector(u.tenant_id, None, "exact", json.dumps(client.tokens), settings, audit=False)
+                gl_ids = {a["code"]: a.get("id") for a in settings["gl_accounts"] if a.get("id")}
+            except ex.ExactError as e:
+                return page(request, "run.html", **review_context(u.tenant_id, run_id), error=f"Chart of accounts not loaded: {e}")
+        from ..export import entries_to_book
+        res, cfg = store.result_of(u.tenant_id, run_id)
+        decs, booked = store.decisions(run_id), store.bookings(u.tenant_id, run_id)
+        todo = [(bid, b) for bid, b in entries_to_book(res, decs, confirmed_only=True) if bid not in booked]
+        done, error = 0, None
+        for bid, b in todo:
+            try:
+                body = ex.journal_entry_body(b.entry, cfg.memorial_journal, bid, gl_ids, res.period_end)
+                result = client.book_entry(division, body)
+            except ex.ExactError as e:
+                store.log(u.tenant_id, u.id, "booking_failed", {"run": run_id, "break": bid, "error": str(e)}, ok=False)
+                error = f"Stopped at break {bid.split(':')[0]}: {e}. {done} entr{'y was' if done == 1 else 'ies were'} booked before it."
+                break
+            store.record_booking(u.tenant_id, u.id, run_id, bid, "exact", division, result)
+            done += 1
+        ctx = review_context(u.tenant_id, run_id)
+        if error:
+            return page(request, "run.html", **ctx, error=error)
+        return page(request, "run.html", **ctx, notice=f"Booked {done} entr{'y' if done == 1 else 'ies'} in Exact Online "
+                                                       f"(journal {cfg.memorial_journal}, administration {division}).")
 
     @app.get("/runs/{run_id}/{name}")
     def download(request: Request, run_id: str, name: str):
