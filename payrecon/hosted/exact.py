@@ -35,6 +35,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import date, datetime, timedelta, timezone
+from collections import Counter
 from decimal import Decimal
 
 COUNTRIES = {"nl": "https://start.exactonline.nl", "be": "https://start.exactonline.be",
@@ -220,7 +221,7 @@ class Exact:
         return round(sum(float(r.get("Amount") or 0) for r in rows), 2)
 
 
-BANK_FIELDS = "ID,EntryID,EntryNumber,Date,AmountDC,Description,AccountName,OurRef,GLAccountCode,Document"
+BANK_FIELDS = "ID,EntryID,EntryNumber,LineNumber,Date,AmountDC,Description,AccountName,OurRef,GLAccountCode,Document"
 
 
 def bank_entry_lines(client: Exact, division: int, start: date, end: date) -> list[dict]:
@@ -241,23 +242,32 @@ def _odata_date(v) -> date:
 
 
 def bank_camt(rows: list[dict], start: date, end: date, division: int = 0) -> bytes:
-    """One camt.053 entry per bank entry (EntryID): amount = -(sum of the offset lines), name and text from the
-    first line. Booked status only; no balances (the parser does not read them, the proof uses the ledger)."""
+    """One camt.053 entry per bank transaction. In Exact one bank entry (EntryID / EntryNumber) is a whole statement
+    whose lines are separate transactions (seen on the trial, 2026-10-11: nine payees in one entry), so lines are
+    grouped by entry + date + counterparty (AccountName, else the description): the offset lines of one transfer stay
+    together, different transfers on one statement stay apart. Amount = -(sum of the offset lines); booked status
+    only; no balances (the parser does not read them, the proof uses the ledger)."""
     from xml.sax.saxutils import escape
-    by_entry: dict[str, list[dict]] = {}
+    groups: dict[tuple, list[dict]] = {}
     for r in rows:
-        by_entry.setdefault(str(r.get("EntryID") or r.get("ID")), []).append(r)
+        who = (r.get("AccountName") or r.get("Description") or "").strip().lower()
+        key = (str(r.get("EntryID") or r.get("ID")), _odata_date(r["Date"]), who)
+        groups.setdefault(key, []).append(r)
+    per_entry = Counter(k[0] for k in groups)
     ntries = []
-    for eid, ls in sorted(by_entry.items(), key=lambda kv: (_odata_date(kv[1][0]["Date"]), str(kv[1][0].get("EntryNumber") or ""))):
+    for n, (key, ls) in enumerate(sorted(groups.items(), key=lambda kv: (kv[0][1], str(kv[1][0].get("EntryNumber") or ""),
+                                                                           int(kv[1][0].get("LineNumber") or 0))), start=1):
         amount = -sum(Decimal(str(l.get("AmountDC") or 0)) for l in ls)
         amount = amount.quantize(Decimal("0.01"))
         if amount == 0:
             continue
         first = ls[0]
-        d = _odata_date(first["Date"])
+        d = key[1]
         name = (first.get("AccountName") or "").strip()
         text = " ".join(str(l.get("Description") or "").strip() for l in ls if l.get("Description")).strip()
-        ref = str(first.get("EntryNumber") or eid)
+        ref = str(first.get("EntryNumber") or key[0])
+        if per_entry[key[0]] > 1:                      # several transactions on one statement: keep their ids apart
+            ref += f"-{first.get('LineNumber') or n}"
         credit = amount > 0
         party = "Dbtr" if credit else "Cdtr"
         ntries.append(f"""   <Ntry>

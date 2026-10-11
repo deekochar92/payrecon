@@ -46,6 +46,32 @@ def test_bank_camt_goes_through_the_real_parser():
     assert Config().psp_for_counterparty(by["26000201"].counterparty) == "stripe"
 
 
+def test_bank_camt_keeps_the_transactions_of_one_statement_apart():
+    """Shape seen on the trial administration (2026-10-11): one Exact bank entry is a whole statement, its lines are
+    different transactions. A Stripe credit inside it must come out as its own bank line, not vanish into the total."""
+    stmt = [
+        {"ID": "a", "EntryID": "s1", "EntryNumber": 26300008, "LineNumber": 1, "Date": ms(date(2026, 7, 31)), "AmountDC": 1500.00,
+         "Description": "Marketing kosten juli", "AccountName": "Chain Connection Marketing", "OurRef": "26600019"},
+        {"ID": "b", "EntryID": "s1", "EntryNumber": 26300008, "LineNumber": 2, "Date": ms(date(2026, 7, 31)), "AmountDC": 4200.00,
+         "Description": "Btw-aangifte: 2026-Q-02", "AccountName": "", "OurRef": ""},
+        {"ID": "c", "EntryID": "s1", "EntryNumber": 26300008, "LineNumber": 3, "Date": ms(date(2026, 7, 30)), "AmountDC": -1869.48,
+         "Description": "STRIPE PAYMENTS EUROPE po_1UJN0A", "AccountName": "Stripe Payments Europe Ltd", "OurRef": "", "GLAccountCode": "1105"},
+        {"ID": "d", "EntryID": "s1", "EntryNumber": 26300008, "LineNumber": 4, "Date": ms(date(2026, 7, 31)), "AmountDC": 300.00,
+         "Description": "Factuur Juli", "AccountName": "Chain Connection Marketing", "OurRef": "26600020"},
+    ]
+    blob = ex.bank_camt(stmt, date(2026, 7, 1), date(2026, 7, 31), 777)
+    with tempfile.TemporaryDirectory() as d:
+        p = Path(d) / "bank_exact_2026-07.xml"
+        p.write_bytes(blob)
+        lines = parse_camt053(p)
+    by = {l.counterparty: l for l in lines}
+    assert len(lines) == 3 and len({l.line_id for l in lines}) == 3      # three transactions, distinct ids
+    assert str(by["Stripe Payments Europe Ltd"].amount) == "1869.48" and by["Stripe Payments Europe Ltd"].booking_date == date(2026, 7, 30)
+    assert str(by["Chain Connection Marketing"].amount) == "-1800.00"     # same payee, same day: one transfer, two invoices
+    assert str(by["Btw-aangifte: 2026-Q-02"].amount) == "-4200.00"
+    assert all(l.line_id.startswith("26300008-") for l in lines)
+
+
 def connected(tmp_path, monkeypatch, mailer=None):
     monkeypatch.setenv("EXACT_CLIENT_ID", "cid")
     monkeypatch.setenv("EXACT_CLIENT_SECRET", "cs")
