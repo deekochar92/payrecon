@@ -69,7 +69,7 @@
     <div class="comments">{% for c in d.get("comments", []) %}<div class="comment">💬 {{ c.text }} <span class="muted">{{ c.at[:16].replace("T", " ") }}</span></div>{% endfor %}</div>
   </td>
   <td class="je">{% if b.entry %}{% for l in b.entry.lines %}{{ "Dr" if l.debit != "0.00" else "Cr" }} {{ l.account }} €{{ l.debit if l.debit != "0.00" else l.credit }}<br>{% endfor %}{% else %}—{% endif %}</td>
-  <td><span class="badge {{ st }}">{{ st }}{% if st == "changed" %} → {{ labels.get(d.new_class, d.new_class) }}{% endif %}</span>{% if bookings and b.id in bookings %}<br><span class="badge confirmed" title="{{ bookings[b.id].entry_id }}">booked{% if bookings[b.id].entry_number %} #{{ bookings[b.id].entry_number }}{% endif %}</span>{% endif %}</td>
+  <td><span class="badge {{ st }}">{{ st }}{% if st == "changed" %} → {{ labels.get(d.new_class, d.new_class) }}{% endif %}</span>{% if d.get("rule") %} <span class="muted" title="rule {{ d.rule }}">by rule</span>{% endif %}{% if bookings and b.id in bookings %}<br><span class="badge confirmed" title="{{ bookings[b.id].entry_id }}">booked{% if bookings[b.id].entry_number %} #{{ bookings[b.id].entry_number }}{% endif %}</span>{% endif %}</td>
   <td>
     <form method="post" action="{{ base }}/decide" class="decide">
       <input type="hidden" name="break_id" value="{{ b.id }}">

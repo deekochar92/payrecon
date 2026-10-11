@@ -132,6 +132,17 @@ bookings = Table(                                             # entries posted t
     Column("booked_by", Integer, ForeignKey("users.id"), nullable=False),
 )
 
+rules = Table(                                                # learned review rules (LEA-71)
+    "rules", metadata,
+    Column("tenant_id", Integer, ForeignKey("tenants.id"), primary_key=True),
+    Column("rule_id", String(12), primary_key=True),
+    Column("status", String(10), nullable=False, default="proposed"),  # proposed | active | rejected | disabled
+    Column("data_json", Text, nullable=False),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+    Column("updated_by", Integer, ForeignKey("users.id"), nullable=True),
+)
+
 audit = Table(
     "audit", metadata,
     Column("id", Integer, primary_key=True),

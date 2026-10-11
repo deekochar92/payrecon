@@ -33,11 +33,12 @@ from ..load import load_files
 from ..models import BREAK_LABELS
 from ..report import ORDER, REPORT_CSS, render_html, render_proof, to_json, write_entries
 from ..review import CLASS_CHOICES, apply_decision, summary
+from .. import rules as rl
 from ..synth import generate
 from ..web.app import TEMPLATES
 from . import auth
 from .crypto import Keyring, decrypt, encrypt
-from .db import alerts, audit, blobs, bookings, connectors, connect, decisions, runs, schedules, tenants, tokens, users
+from .db import alerts, audit, blobs, bookings, connectors, connect, decisions, rules, runs, schedules, tenants, tokens, users
 
 SAFE_NAME = re.compile(r"[^A-Za-z0-9._-]+")
 COOKIE = "payrecon_session"
@@ -298,6 +299,7 @@ class Store:
             self.put_blob(c, tenant_id, run_id, "proof.html", "output", render_proof(res).encode(), f)
             self._audit(c, tenant_id, user_id, "run_created",
                         {"run": run_id, "period": period, "files": [x["kind"] for x in meta["files"]], "stats": res.stats})
+        self.apply_rules(tenant_id, run_id, to_json(res)["breaks"])
         return meta
 
     def run_meta(self, tenant_id: int, run_id: str) -> dict:
@@ -344,6 +346,66 @@ class Store:
             self._audit(c, tenant_id, user_id, "decision", {"run": run_id, "break": break_id, "action": action,
                                                             "new_class": new_class or None, "comment": bool(comment.strip())})
         return d
+
+    # ---- rule learning (LEA-71)
+    def history(self, tenant_id: int, limit: int = 24) -> list[tuple[str, list[dict], dict]]:
+        """(run id, breaks, decisions) of the tenant's completed runs, newest first. Drafts have no breaks."""
+        out = []
+        for meta in self.list_runs(tenant_id, limit=limit):
+            if meta.get("draft"):
+                continue
+            blob = self.get_blob(tenant_id, meta["id"], "breaks.json")
+            if blob:
+                out.append((meta["id"], json.loads(blob)["breaks"], self.decisions(meta["id"])))
+        return out
+
+    def rules(self, tenant_id: int, status: str | None = None) -> list[dict]:
+        q = select(rules).where(rules.c.tenant_id == tenant_id)
+        if status:
+            q = q.where(rules.c.status == status)
+        with self.engine.begin() as c:
+            rows = c.execute(q.order_by(rules.c.created_at)).all()
+        return [{**json.loads(r.data_json), "status": r.status, "created_at": r.created_at, "updated_at": r.updated_at} for r in rows]
+
+    def refresh_proposals(self, tenant_id: int) -> int:
+        """Propose new rules from the decisions so far; existing rules (any status) are not re-proposed."""
+        hist = [(b, d) for _, b, d in self.history(tenant_id)]
+        existing = {r["id"] for r in self.rules(tenant_id)}
+        new = rl.propose(hist, existing=existing)
+        with self.engine.begin() as c:
+            for r in new:
+                r["replay"] = rl.replay(r, hist)
+                c.execute(insert(rules).values(tenant_id=tenant_id, rule_id=r["id"], status="proposed", data_json=json.dumps(r),
+                                               created_at=_now(), updated_at=_now()))
+        return len(new)
+
+    def set_rule(self, tenant_id: int, user, rule_id: str, status: str) -> dict:
+        if status not in ("active", "rejected", "disabled"):
+            raise ValueError("unknown rule status")
+        with self.engine.begin() as c:
+            row = c.execute(select(rules).where(rules.c.tenant_id == tenant_id, rules.c.rule_id == rule_id)).first()
+            if not row:
+                raise ValueError("no such rule")
+            c.execute(update(rules).where(rules.c.tenant_id == tenant_id, rules.c.rule_id == rule_id)
+                      .values(status=status, updated_at=_now(), updated_by=user.id))
+            self._audit(c, tenant_id, user.id, f"rule_{status}", {"rule": rule_id})
+        return json.loads(row.data_json)
+
+    def apply_rules(self, tenant_id: int, run_id: str, breaks: list[dict]) -> int:
+        active = self.rules(tenant_id, "active")
+        if not active:
+            return 0
+        made = rl.apply(active, breaks, self.decisions(run_id), _now().isoformat(timespec="seconds"))
+        if not made:
+            return 0
+        by = self.owner_id(tenant_id)
+        with self.engine.begin() as c:
+            for bid, d in made.items():
+                c.execute(delete(decisions).where(decisions.c.run_id == run_id, decisions.c.break_id == bid))
+                c.execute(insert(decisions).values(run_id=run_id, break_id=bid, data_json=json.dumps(d), updated_at=_now(), updated_by=by))
+            self._audit(c, tenant_id, None, "rules_applied", {"run": run_id, "decisions": len(made),
+                                                               "rules": sorted({d["rule"] for d in made.values()})})
+        return len(made)
 
     # ---- deletion (LEA-55)
     def delete_run(self, tenant_id: int, user, run_id: str) -> dict:
@@ -1092,6 +1154,36 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
                 return settings_page(request, u, error=f"Chart of accounts not loaded: {e}")
         store.set_connector(u.tenant_id, u.id, "exact", json.dumps(client.tokens), settings)
         return settings_page(request, u, saved=True)
+
+    # ---- rules (LEA-71)
+    def rules_page(request: Request, u, **ctx) -> HTMLResponse:
+        labels = {c.value: BREAK_LABELS[c] for c in ORDER}
+        allr = store.rules(u.tenant_id)
+        for r in allr:
+            r["text"] = rl.describe(r, labels)
+        return page(request, "rules.html", proposed=[r for r in allr if r["status"] == "proposed"],
+                    active=[r for r in allr if r["status"] == "active"],
+                    other=[r for r in allr if r["status"] in ("rejected", "disabled")], labels=labels,
+                    runs=len(store.history(u.tenant_id)), **ctx)
+
+    @app.get("/rules", response_class=HTMLResponse)
+    def rules_list(request: Request):
+        u = current_user(request)
+        n = store.refresh_proposals(u.tenant_id)
+        return rules_page(request, u, notice=f"{n} new proposal(s) from your decisions." if n else None)
+
+    @app.post("/rules/{rule_id}")
+    def rules_set(request: Request, rule_id: str, status: str = Form(...)):
+        u = owner(request)
+        try:
+            r = store.set_rule(u.tenant_id, u, rule_id, status)
+        except ValueError as e:
+            return rules_page(request, u, error=str(e))
+        applied = 0
+        if status == "active":            # pre-decide the open breaks of the runs already in the workspace
+            for run_id, breaks, _ in store.history(u.tenant_id):
+                applied += store.apply_rules(u.tenant_id, run_id, breaks)
+        return rules_page(request, u, saved=True, notice=f"Rule {status}." + (f" Applied to {applied} open break(s) in existing runs." if applied else ""))
 
     @app.get("/audit", response_class=HTMLResponse)
     def audit_page(request: Request):

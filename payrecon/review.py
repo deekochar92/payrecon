@@ -39,6 +39,7 @@ def apply_decision(decisions: dict, break_id: str, action: str, new_class: str =
     if status:
         d["status"] = status
         d["new_class"] = new_class if action == "change" else None
+        d.pop("rule", None)          # a person's decision replaces a rule-made one (and can teach a new rule)
     if comment.strip():
         d["comments"].append({"text": comment.strip()[:2000], "at": datetime.now(timezone.utc).isoformat(timespec="seconds")})
     d["updated"] = datetime.now(timezone.utc).isoformat(timespec="seconds")

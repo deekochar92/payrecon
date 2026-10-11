@@ -27,7 +27,7 @@ tr.st-dismissed td{color:var(--muted)} .comment{font-size:12px;margin-top:4px;co
 </style>
 </head>
 <body>
-<nav><a href="/">payrecon</a>{% if hosted %}{% if user %}<a href="/">Runs</a><a href="/settings">Settings</a><a href="/audit">Audit</a><span class="muted" style="margin-left:auto">{{ user.email }}</span><form method="post" action="/logout" style="margin:0"><button type="submit" class="secondary" style="margin:0;padding:4px 10px;font-size:12px">Log out</button></form>{% else %}<span class="muted" style="margin-left:auto"></span><a href="/login">Log in</a><a href="/signup">Sign up</a>{% endif %}{% else %}<span class="muted">{% if demo %}demo · synthetic data · nothing is stored{% else %}local · nothing leaves this machine{% endif %}</span>{% endif %}</nav>
+<nav><a href="/">payrecon</a>{% if hosted %}{% if user %}<a href="/">Runs</a><a href="/rules">Rules</a><a href="/settings">Settings</a><a href="/audit">Audit</a><span class="muted" style="margin-left:auto">{{ user.email }}</span><form method="post" action="/logout" style="margin:0"><button type="submit" class="secondary" style="margin:0;padding:4px 10px;font-size:12px">Log out</button></form>{% else %}<span class="muted" style="margin-left:auto"></span><a href="/login">Log in</a><a href="/signup">Sign up</a>{% endif %}{% else %}<span class="muted">{% if demo %}demo · synthetic data · nothing is stored{% else %}local · nothing leaves this machine{% endif %}</span>{% endif %}</nav>
 {% block content %}{% endblock %}
 </body>
 </html>

@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}payrecon · rules{% endblock %}
+{% block content %}
+<h1>Rules learned from your decisions</h1>
+<p class="muted">payrecon watches how you decide. When breaks of the same shape were always decided the same way (at least twice, never otherwise), it proposes a rule. A rule only becomes active when you accept it; before that, you see what it would have done on your {{ runs }} past run(s). Rules re-label and pre-decide; they never change an amount or the proof.</p>
+{% if error %}<div class="error">{{ error }}</div>{% endif %}
+{% if notice %}<p class="ok">{{ notice }}</p>{% endif %}
+
+<h2>Proposed <span class="muted">· {{ proposed | length }}</span></h2>
+{% if not proposed %}<p class="muted">Nothing to propose yet. Decide breaks on a few runs; shapes that you always treat the same way show up here.</p>{% endif %}
+{% for r in proposed %}
+<form class="card" method="post" action="/rules/{{ r.id }}">
+  <b>{{ r.text }}</b>
+  <p class="muted">Seen {{ r.support }} time(s), decided the same way every time.{% if r.replay %} On past runs it covers {{ r.replay.covered }} break(s): agrees with you on {{ r.replay.agree }}{% if r.replay.disagree %}, <span class="bad">disagrees on {{ r.replay.disagree }}</span>{% endif %}.{% endif %}</p>
+  <table><tbody>{% for e in r.examples %}<tr><td class="num">€{{ "{:,.2f}".format(e.amount | float) }}</td><td>{{ e.explanation }}</td><td class="muted">{{ e.decision }}</td></tr>{% endfor %}</tbody></table>
+  {% if user.role == 'owner' %}<button name="status" value="active">Accept</button> <button name="status" value="rejected" class="secondary">Reject</button>{% else %}<p class="muted">An owner accepts or rejects rules.</p>{% endif %}
+</form>
+{% endfor %}
+
+<h2>Active <span class="muted">· {{ active | length }}</span></h2>
+{% for r in active %}
+<form class="card" method="post" action="/rules/{{ r.id }}">
+  <b>{{ r.text }}</b> <span class="muted">· from {{ r.support }} decision(s), active since {{ r.updated_at.strftime('%-d %b %Y') }}</span>
+  {% if user.role == 'owner' %}<button name="status" value="disabled" class="secondary" style="margin-left:12px">Disable</button>{% endif %}
+</form>
+{% else %}<p class="muted">No active rules.</p>
+{% endfor %}
+
+{% if other %}
+<h2>Rejected or disabled <span class="muted">· {{ other | length }}</span></h2>
+{% for r in other %}
+<form class="card" method="post" action="/rules/{{ r.id }}">
+  <span class="muted">{{ r.status }}</span> {{ r.text }}
+  {% if user.role == 'owner' %}<button name="status" value="active" class="secondary" style="margin-left:12px">Activate</button>{% endif %}
+</form>
+{% endfor %}
+{% endif %}
+{% endblock %}
