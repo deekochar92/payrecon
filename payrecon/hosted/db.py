@@ -153,6 +153,23 @@ closures = Table(                                             # closed periods (
     Column("data_json", Text, nullable=False, default="{}"),      # proofs at closing, who, re-check result
 )
 
+totp = Table(                                                 # second factor per user (LEA-75)
+    "totp", metadata,
+    Column("user_id", Integer, ForeignKey("users.id"), primary_key=True),
+    Column("tenant_id", Integer, ForeignKey("tenants.id"), nullable=False, index=True),
+    Column("secret", LargeBinary, nullable=False),               # encrypted under the tenant key
+    Column("recovery_json", Text, nullable=False, default="[]"),  # sha256 of unused recovery codes
+    Column("last_counter", Integer, nullable=True),              # replay protection
+    Column("enabled_at", DateTime(timezone=True), nullable=True),  # NULL while the user is still setting up
+)
+
+policies = Table(                                             # workspace-wide settings that are not the chart of accounts
+    "policies", metadata,
+    Column("tenant_id", Integer, ForeignKey("tenants.id"), primary_key=True),
+    Column("data_json", Text, nullable=False, default="{}"),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+)
+
 audit = Table(
     "audit", metadata,
     Column("id", Integer, primary_key=True),

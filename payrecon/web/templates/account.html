@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}payrecon · account{% endblock %}
+{% block content %}
+<h1>Account · {{ user.email }}</h1>
+{% if required %}<div class="error">This workspace requires two-factor authentication. Set it up below to continue.</div>{% endif %}
+{% if error %}<div class="error">{{ error }}</div>{% endif %}
+{% if notice %}<p class="ok">{{ notice }}</p>{% endif %}
+
+<h2>Two-factor authentication</h2>
+{% if recovery %}
+<div class="card" style="background:var(--card);border-radius:12px;padding:16px 18px;max-width:560px">
+  <b>Recovery codes</b> <span class="muted">· each works once, when the phone is not at hand</span>
+  <p style="font-family:ui-monospace,monospace;font-size:15px;line-height:1.8">{% for c in recovery %}{{ c }}<br>{% endfor %}</p>
+</div>
+{% elif secret %}
+<form class="card" method="post" action="/account/2fa/enable" style="max-width:560px">
+  <p>Add payrecon to your authenticator app (Google Authenticator, Microsoft Authenticator, 1Password, Aegis…): choose <b>enter a setup key</b> and type this key, or open the link on the phone.</p>
+  <p style="font-family:ui-monospace,monospace;font-size:18px;letter-spacing:2px;word-break:break-all">{{ secret }}</p>
+  <p class="muted" style="word-break:break-all"><a href="{{ uri }}">{{ uri }}</a></p>
+  <label for="code">Then enter the 6-digit code the app shows</label><input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" required>
+  <button type="submit">Turn on</button>
+</form>
+{% elif enabled %}
+<p class="ok">On. Every sign-in asks for a code after the password.</p>
+{% if not policy.require_2fa %}
+<form class="card" method="post" action="/account/2fa/disable" style="max-width:420px">
+  <label for="pw">Your password, to turn it off</label><input id="pw" type="password" name="password" autocomplete="current-password" required>
+  <button type="submit" class="secondary">Turn off</button>
+</form>
+{% endif %}
+{% else %}
+<form class="card" method="post" action="/account/2fa/begin" style="max-width:560px">
+  <p class="muted">A code from your phone in addition to the password (TOTP, the open standard every authenticator app speaks). Recommended for everyone who can see finance data; an owner can require it for the whole workspace.</p>
+  <button type="submit">Set up</button>
+</form>
+{% endif %}
+
+<h2>Sessions</h2>
+<table style="max-width:560px"><thead><tr><th>Signed in</th><th>Expires</th><th></th></tr></thead><tbody>
+{% for s in sessions %}<tr><td>{{ s.created_at.strftime('%-d %b %Y %H:%M') }} UTC</td><td class="muted">{{ s.expires_at.strftime('%-d %b %Y') }}</td><td>{% if s.token == current %}<span class="badge confirmed">this one</span>{% endif %}</td></tr>{% endfor %}
+</tbody></table>
+{% if sessions | length > 1 %}<form method="post" action="/account/sessions/end"><button type="submit" class="secondary">Sign out everywhere else</button></form>{% endif %}
+{% endblock %}

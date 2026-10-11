@@ -31,7 +31,7 @@ Without the salt, a token cannot be turned back into a reference. The salt must 
 
 ## Access
 
-- Product: the hosted workspace has accounts (email + password, scrypt-hashed, server-side sessions, 30-day expiry, same-site cookies with an origin check on every change). One workspace per company. Invitations, password reset and two-factor authentication are not built yet; until then the first user is the only user.
+- Product: the hosted workspace has accounts (email + password, scrypt-hashed, server-side sessions, 30-day expiry, same-site cookies with an origin check on every change). One workspace per company with owner and member roles: owners change settings, connections, members and rules and can book and close; members run, review and download. Invitations and password resets go by single-use, expiring email links. Two-factor authentication (TOTP with recovery codes) is available to every user and can be required for the whole workspace by an owner; five failed sign-ins per email and client address block sign-in for 15 minutes; users see their sessions and can end all others. Every sign-in, decision, booking, download, settings change, invitation and deletion is in the workspace's audit log, by user.
 - Source code and build: the GitHub repository is owned by [company]; write access is limited to [names]. Tests and a 20-month synthetic evaluation run on every push.
 - Test credentials: the Stripe test-mode key used to generate sample data is stored as a GitHub Actions secret, is never printed, and the script refuses live keys. It touches a Stripe sandbox only.
 - Hosted demo: the Vercel project is owned by [company]. It serves synthetic data only; it has no admin surface and no data to protect.

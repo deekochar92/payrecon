@@ -52,6 +52,13 @@
 </form>
 {% endif %}
 
+{% if user.role == 'owner' %}
+<form class="card" method="post" action="/settings/policy" style="max-width:640px">
+  <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="require_2fa" value="1" {% if policy.require_2fa %}checked{% endif %} style="min-width:0"> Require two-factor authentication for everyone in this workspace (members without it are asked to set it up at their next sign-in)</label>
+  <button type="submit" class="secondary">Save</button>
+</form>
+{% endif %}
+
 <h2>Exact Online connection</h2>
 {% if exact %}
 <form class="card" method="post" action="/settings/exact" style="max-width:640px">

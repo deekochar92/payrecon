@@ -74,5 +74,6 @@ Owner decision 2026-10-09: build the product end to end ahead of the Phase 5/6 g
 - [ ] 7.1 Operations (Linear LEA-76)
   - [x] `/health` (database, scheduler last pass, mail/Exact configured, commit), Render health check on it; backup `dump` / `restore` / `verify` CLI in `payrecon/hosted/ops.py` (encrypted tenant data stays encrypted in the file); unexpected errors to the host log and the tenant audit log; scheduler status on the audit page (2026-10-11)
   - [ ] owner: confirm Render's daily Postgres backups on the plan, keep `PAYRECON_SECRET` in two places, run `python -m payrecon.hosted.ops verify` once from the Render shell, point an uptime monitor at `/health`
+- [x] 7.1b Sign-in hardening (Linear LEA-75, 2026-10-11): TOTP second factor per user (RFC 6238, stdlib; setup key + otpauth link, one-time recovery codes, replay protection), owner can require it for the workspace, sign-in rate limit (5 failures per email and client address in 15 minutes, in memory per instance), session list with "sign out everywhere else"; `/account/2fa`, tables `totp` and `policies`, tests in `tests/test_twofa.py`
 - [ ] 7.2 Pricing page and self-serve sign-up with a trial on the customer's own files
 - [ ] 7.5 More connectors, in the order customers ask: Twinfield, Business Central, NetSuite, AFAS, PayPal, Checkout.com

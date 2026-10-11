@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}payrecon · second factor{% endblock %}
+{% block content %}
+<h1>Enter the code from your authenticator app</h1>
+{% if error %}<div class="error">{{ error }}</div>{% endif %}
+<form class="card" method="post" action="/login/2fa" style="max-width:420px">
+  <label for="code">6-digit code, or one of your recovery codes</label><input id="code" name="code" autocomplete="one-time-code" inputmode="numeric" autofocus required>
+  <button type="submit">Continue</button>
+  <p class="muted">Lost the phone and the recovery codes? A workspace owner can remove and re-invite your account.</p>
+</form>
+{% endblock %}

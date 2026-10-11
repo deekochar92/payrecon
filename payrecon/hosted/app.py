@@ -39,7 +39,7 @@ from ..synth import generate
 from ..web.app import TEMPLATES
 from . import auth
 from .crypto import Keyring, decrypt, encrypt
-from .db import alerts, audit, blobs, bookings, closures, connectors, connect, decisions, rules, runs, schedules, tenants, tokens, users
+from .db import alerts, audit, blobs, bookings, closures, connectors, connect, decisions, policies, rules, runs, schedules, tenants, tokens, totp, users
 
 SAFE_NAME = re.compile(r"[^A-Za-z0-9._-]+")
 COOKIE = "payrecon_session"
@@ -83,15 +83,113 @@ class Store:
             self._audit(c, tid, uid, "signup", {"company": company})
             return auth.new_session(c, uid)
 
-    def login(self, email: str, password: str) -> str | None:
+    def check_password(self, email: str, password: str):
+        """The user when email and password match, else None (a failed attempt is audited)."""
         with self.engine.begin() as c:
             u = c.execute(select(users).where(users.c.email == email)).first()
             if not u or u.role == "removed" or not auth.verify_password(password, u.password_hash):
                 if u:
                     self._audit(c, u.tenant_id, u.id, "login_failed", {}, ok=False)
                 return None
-            self._audit(c, u.tenant_id, u.id, "login", {})
-            return auth.new_session(c, u.id)
+            return u
+
+    def start_session(self, user, how: str = "password") -> str:
+        with self.engine.begin() as c:
+            self._audit(c, user.tenant_id, user.id, "login", {"how": how})
+            return auth.new_session(c, user.id)
+
+    def login(self, email: str, password: str) -> str | None:
+        u = self.check_password(email, password)
+        return self.start_session(u) if u else None
+
+    # ---- second factor and sessions (LEA-75)
+    def totp_row(self, user_id: int):
+        with self.engine.begin() as c:
+            return c.execute(select(totp).where(totp.c.user_id == user_id)).first()
+
+    def totp_enabled(self, user_id: int) -> bool:
+        row = self.totp_row(user_id)
+        return bool(row and row.enabled_at)
+
+    def totp_begin(self, user) -> str:
+        """A fresh secret for setup (replaces an unfinished one; an enabled factor must be disabled first)."""
+        secret = auth.totp_secret()
+        with self.engine.begin() as c:
+            row = c.execute(select(totp).where(totp.c.user_id == user.id)).first()
+            if row and row.enabled_at:
+                raise ValueError("two-factor authentication is already enabled; disable it first")
+            c.execute(delete(totp).where(totp.c.user_id == user.id))
+            c.execute(insert(totp).values(user_id=user.id, tenant_id=user.tenant_id,
+                                          secret=encrypt(self._fernet(user.tenant_id), secret.encode()), recovery_json="[]"))
+        return secret
+
+    def totp_secret(self, user) -> str | None:
+        row = self.totp_row(user.id)
+        return decrypt(self._fernet(user.tenant_id), row.secret).decode() if row else None
+
+    def totp_enable(self, user, code: str) -> list[str] | None:
+        """Confirms setup with one valid code; returns the recovery codes (shown once) or None."""
+        secret = self.totp_secret(user)
+        if not secret:
+            return None
+        counter = auth.totp_verify(secret, code, None)
+        if counter is None:
+            return None
+        codes = auth.recovery_codes()
+        with self.engine.begin() as c:
+            c.execute(update(totp).where(totp.c.user_id == user.id)
+                      .values(enabled_at=_now(), last_counter=counter, recovery_json=json.dumps([auth.token_hash(x) for x in codes])))
+            self._audit(c, user.tenant_id, user.id, "2fa_enabled", {})
+        return codes
+
+    def totp_check(self, user, code: str) -> bool:
+        """A TOTP code or an unused recovery code."""
+        row = self.totp_row(user.id)
+        if not row or not row.enabled_at:
+            return False
+        secret = decrypt(self._fernet(user.tenant_id), row.secret).decode()
+        counter = auth.totp_verify(secret, code, row.last_counter)
+        with self.engine.begin() as c:
+            if counter is not None:
+                c.execute(update(totp).where(totp.c.user_id == user.id).values(last_counter=counter))
+                return True
+            hashes = json.loads(row.recovery_json)
+            h = auth.token_hash((code or "").strip().lower())
+            if h in hashes:
+                hashes.remove(h)
+                c.execute(update(totp).where(totp.c.user_id == user.id).values(recovery_json=json.dumps(hashes)))
+                self._audit(c, user.tenant_id, user.id, "2fa_recovery_used", {"left": len(hashes)})
+                return True
+            self._audit(c, user.tenant_id, user.id, "2fa_failed", {}, ok=False)
+        return False
+
+    def totp_disable(self, user) -> None:
+        with self.engine.begin() as c:
+            c.execute(delete(totp).where(totp.c.user_id == user.id))
+            self._audit(c, user.tenant_id, user.id, "2fa_disabled", {})
+
+    def policy(self, tenant_id: int) -> dict:
+        with self.engine.begin() as c:
+            row = c.execute(select(policies.c.data_json).where(policies.c.tenant_id == tenant_id)).first()
+        return json.loads(row.data_json) if row else {}
+
+    def save_policy(self, tenant_id: int, user, data: dict) -> None:
+        with self.engine.begin() as c:
+            c.execute(delete(policies).where(policies.c.tenant_id == tenant_id))
+            c.execute(insert(policies).values(tenant_id=tenant_id, data_json=json.dumps(data), updated_at=_now()))
+            self._audit(c, tenant_id, user.id, "policy_saved", data)
+
+    def sessions_of(self, user_id: int) -> list[dict]:
+        with self.engine.begin() as c:
+            rows = c.execute(select(auth.sessions.c.token, auth.sessions.c.created_at, auth.sessions.c.expires_at)
+                             .where(auth.sessions.c.user_id == user_id).order_by(desc(auth.sessions.c.created_at))).all()
+        return [dict(r._mapping) for r in rows]
+
+    def end_other_sessions(self, user, keep: str) -> int:
+        with self.engine.begin() as c:
+            n = c.execute(delete(auth.sessions).where(auth.sessions.c.user_id == user.id, auth.sessions.c.token != keep)).rowcount
+            self._audit(c, user.tenant_id, user.id, "sessions_ended", {"count": n})
+        return n
 
     def logout(self, token: str, user) -> None:
         with self.engine.begin() as c:
@@ -101,6 +199,10 @@ class Store:
     def user(self, token: str | None):
         with self.engine.begin() as c:
             return auth.user_for_token(c, token)
+
+    def user_by_id(self, user_id: int):
+        with self.engine.begin() as c:
+            return c.execute(select(users).where(users.c.id == user_id)).first()
 
     def tenant(self, tenant_id: int):
         with self.engine.begin() as c:
@@ -642,6 +744,8 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
     from .mail import Mailer, alerts_text, invite_text, public_url, reset_text
     mailer = mailer or Mailer()
     store.mailer = mailer
+    limiter = auth.RateLimit()
+    store.limiter = limiter
     app = FastAPI(title="payrecon", docs_url=None, redoc_url=None)
     app.state.store, app.state.mailer = store, mailer
     if scheduler:
@@ -666,7 +770,15 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
         if not u or u.role == "removed":
             raise HTTPException(303, headers={"Location": "/login"})
         request.state.user = u
+        if (store.policy(u.tenant_id).get("require_2fa") and not store.totp_enabled(u.id)
+                and not request.url.path.startswith(("/account/2fa", "/logout"))):
+            raise HTTPException(303, headers={"Location": "/account/2fa?required=1"})
         return u
+
+    def client_key(request: Request, email: str) -> str:
+        ip = (request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+              or (request.client.host if request.client else ""))
+        return f"{email}|{ip}"
 
     def owner(request: Request):
         """Settings, connectors, schedule and members are the owner's; members run, review and download."""
@@ -755,11 +867,9 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
     # ---- public pages
     @app.get("/", response_class=HTMLResponse)
     def index(request: Request):
-        u = store.user(request.cookies.get(COOKIE))
-        if not u:
+        if not store.user(request.cookies.get(COOKIE)):
             return page(request, "landing.html")
-        request.state.user = u
-        return dashboard(request, u)
+        return dashboard(request, current_user(request))
 
     @app.get("/signup", response_class=HTMLResponse)
     def signup_form(request: Request):
@@ -784,10 +894,101 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
 
     @app.post("/login")
     def login(request: Request, email: str = Form(...), password: str = Form(...)):
-        token = store.login(email.strip().lower(), password)
-        if not token:
+        email = email.strip().lower()
+        key = client_key(request, email)
+        if limiter.blocked(key):
+            return page(request, "login.html", error="Too many failed attempts. Try again in 15 minutes or reset your password.", email=email)
+        u = store.check_password(email, password)
+        if not u:
+            limiter.failed(key)
             return page(request, "login.html", error="Email or password is wrong.", email=email)
-        return set_cookie(RedirectResponse("/", status_code=303), request, token)
+        limiter.clear(key)
+        if store.totp_enabled(u.id):
+            with store.engine.begin() as c:
+                pending = store._issue_token(c, "2fa", u.tenant_id, u.id, u.email, u.role, timedelta(minutes=5))
+            resp = RedirectResponse("/login/2fa", status_code=303)
+            resp.set_cookie("payrecon_2fa", pending, max_age=300, httponly=True, samesite="lax",
+                            secure=request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https")
+            return resp
+        return set_cookie(RedirectResponse("/", status_code=303), request, store.start_session(u))
+
+    @app.get("/login/2fa", response_class=HTMLResponse)
+    def login_2fa_form(request: Request):
+        return page(request, "login_2fa.html")
+
+    @app.post("/login/2fa")
+    def login_2fa(request: Request, code: str = Form(...)):
+        pending = request.cookies.get("payrecon_2fa", "")
+        with store.engine.begin() as c:
+            row = store._take_token(c, "2fa", pending, consume=False)
+        if not row:
+            return page(request, "login.html", error="Your sign-in expired; start again.")
+        u = store.user_by_id(row.user_id)
+        key = client_key(request, u.email)
+        if limiter.blocked(key):
+            return page(request, "login_2fa.html", error="Too many wrong codes. Try again in 15 minutes.")
+        if not store.totp_check(u, code):
+            limiter.failed(key)
+            return page(request, "login_2fa.html", error="That code is not valid.")
+        limiter.clear(key)
+        with store.engine.begin() as c:
+            store._take_token(c, "2fa", pending, consume=True)
+        resp = set_cookie(RedirectResponse("/", status_code=303), request, store.start_session(u, "password+totp"))
+        resp.delete_cookie("payrecon_2fa")
+        return resp
+
+    # ---- account: second factor and sessions (LEA-75)
+    def account_page(request: Request, u, **ctx) -> HTMLResponse:
+        return page(request, "account.html", enabled=store.totp_enabled(u.id), sessions=store.sessions_of(u.id),
+                    current=request.cookies.get(COOKIE), policy=store.policy(u.tenant_id), **ctx)
+
+    @app.get("/account/2fa", response_class=HTMLResponse)
+    def account_2fa(request: Request, required: str = ""):
+        u = current_user(request)
+        return account_page(request, u, required=bool(required))
+
+    @app.post("/account/2fa/begin")
+    def account_2fa_begin(request: Request):
+        u = current_user(request)
+        try:
+            secret = store.totp_begin(u)
+        except ValueError as e:
+            return account_page(request, u, error=str(e))
+        return account_page(request, u, secret=secret, uri=auth.otpauth_uri(secret, u.email))
+
+    @app.post("/account/2fa/enable")
+    def account_2fa_enable(request: Request, code: str = Form(...)):
+        u = current_user(request)
+        codes = store.totp_enable(u, code)
+        if not codes:
+            secret = store.totp_secret(u)
+            return account_page(request, u, error="That code did not match; check the clock on your phone and try the next one.",
+                                secret=secret, uri=auth.otpauth_uri(secret, u.email) if secret else None)
+        return account_page(request, u, recovery=codes, notice="Two-factor authentication is on. Save these recovery codes now; they are shown once.")
+
+    @app.post("/account/2fa/disable")
+    def account_2fa_disable(request: Request, password: str = Form(...)):
+        u = current_user(request)
+        if not store.check_password(u.email, password):
+            return account_page(request, u, error="Password did not match.")
+        if store.policy(u.tenant_id).get("require_2fa"):
+            return account_page(request, u, error="This workspace requires two-factor authentication; an owner can change that under Settings.")
+        store.totp_disable(u)
+        return account_page(request, u, notice="Two-factor authentication is off.")
+
+    @app.post("/account/sessions/end")
+    def account_sessions_end(request: Request):
+        u = current_user(request)
+        n = store.end_other_sessions(u, request.cookies.get(COOKIE, ""))
+        return account_page(request, u, notice=f"Signed out {n} other session(s).")
+
+    @app.post("/settings/policy")
+    def settings_policy(request: Request, require_2fa: str = Form("")):
+        u = owner(request)
+        if require_2fa and not store.totp_enabled(u.id):
+            return settings_page(request, u, error="Enable two-factor authentication on your own account first (Account).")
+        store.save_policy(u.tenant_id, u, {"require_2fa": bool(require_2fa)})
+        return settings_page(request, u, saved=True)
 
     # ---- password reset (LEA-74)
     @app.get("/forgot", response_class=HTMLResponse)
@@ -1018,7 +1219,7 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
     def delete_workspace(request: Request, company: str = Form(""), password: str = Form("")):
         u = owner(request)
         t = store.tenant(u.tenant_id)
-        if company.strip() != t.name or not store.login(u.email, password):
+        if company.strip() != t.name or not store.check_password(u.email, password):
             return settings_page(request, u, error="Workspace not deleted: the company name or the password did not match.")
         store.delete_workspace(u.tenant_id, u)
         return set_cookie(page(request, "landing.html", notice=f"The workspace {t.name} and all its data are deleted."), request, None)
@@ -1129,7 +1330,8 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
         return page(request, "settings.html", cfg=cfg, account_keys=ACCOUNT_KEYS, tenant=store.tenant(u.tenant_id),
                     stripe=store.connector(u.tenant_id, "stripe"), schedule=store.schedule(u.tenant_id),
                     exact=exact_conn[1] if exact_conn else None, exact_configured=ex.configured(),
-                    members=store.members(u.tenant_id), mail=mailer.configured, roles=auth.ROLES, **ctx)
+                    members=store.members(u.tenant_id), mail=mailer.configured, roles=auth.ROLES,
+                    policy=store.policy(u.tenant_id), **ctx)
 
     @app.post("/settings/schedule")
     def settings_schedule(request: Request, monthly_enabled: str = Form(""), monthly_day: int = Form(3),
