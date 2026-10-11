@@ -38,6 +38,7 @@
     <div><label for="as_of">Data pulled on</label><input id="as_of" type="date" name="as_of" value="{{ as_of }}" required></div>
   </div>
   {% if stripe %}<label style="display:flex;gap:8px;align-items:center;margin-top:12px"><input type="checkbox" name="stripe_fetch" value="1" checked style="min-width:0"> Pull the Stripe payout report for this period (no Stripe file needed)</label>{% endif %}
+  {% if adyen %}<label style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" name="adyen_fetch" value="1" checked style="min-width:0"> Download the Adyen settlement reports of this period (no Adyen file needed)</label>{% endif %}
   {% if exact %}<label style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" name="exact_fetch" value="1" checked style="min-width:0"> Read the ledger from Exact Online for this period (no ledger export needed)</label>
   <label style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" name="exact_bank_fetch" value="1" style="min-width:0"> Read the bank statement from Exact Online's bank journal (no camt.053 needed)</label>{% endif %}
   <button type="submit">Reconcile</button>

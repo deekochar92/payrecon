@@ -839,6 +839,7 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
                     drafts=[r for r in all_runs if r.get("draft") and not r.get("completed_by")],
                     alerts=store.alerts(user.tenant_id), tenant=store.tenant(user.tenant_id), closed=store.closures(user.tenant_id),
                     stripe=store.connector(user.tenant_id, "stripe") is not None,
+                    adyen=store.connector(user.tenant_id, "adyen") is not None,
                     exact=store.connector(user.tenant_id, "exact") is not None, **ctx)
 
     # ---- operations (LEA-76)
@@ -1076,7 +1077,7 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
     @app.post("/runs")
     async def create_run(request: Request, period: str = Form(...), as_of: str = Form(...),
                          files: list[UploadFile] = File(default=[]), stripe_fetch: str = Form(""), exact_fetch: str = Form(""),
-                         exact_bank_fetch: str = Form("")):
+                         exact_bank_fetch: str = Form(""), adyen_fetch: str = Form("")):
         u = current_user(request)
         if not re.fullmatch(r"\d{4}-\d{2}", period):
             return dashboard(request, u, error="Period must be YYYY-MM.")
@@ -1107,6 +1108,13 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
             except Exception as e:   # noqa: BLE001
                 store.log(u.tenant_id, u.id, "exact_ledger_failed", {"period": period, "error": str(e)}, ok=False)
                 return dashboard(request, u, error=f"Exact Online ledger failed: {e}")
+        if adyen_fetch:
+            try:
+                saved.append(adyen_report(u.tenant_id, period))
+                store.log(u.tenant_id, u.id, "adyen_report_fetched", {"period": period})
+            except Exception as e:   # noqa: BLE001
+                store.log(u.tenant_id, u.id, "adyen_report_failed", {"period": period, "error": str(e)}, ok=False)
+                return dashboard(request, u, error=f"Adyen report failed: {e}")
         if exact_bank_fetch:
             try:
                 saved.append(exact_bank(u.tenant_id, period))
@@ -1343,6 +1351,7 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
         exact_conn = store.connector(u.tenant_id, "exact")
         return page(request, "settings.html", cfg=cfg, account_keys=ACCOUNT_KEYS, tenant=store.tenant(u.tenant_id),
                     stripe=store.connector(u.tenant_id, "stripe"), schedule=store.schedule(u.tenant_id),
+                    adyen=(store.connector(u.tenant_id, "adyen") or (None, None))[1],
                     exact=exact_conn[1] if exact_conn else None, exact_configured=ex.configured(),
                     members=store.members(u.tenant_id), mail=mailer.configured, roles=auth.ROLES,
                     policy=store.policy(u.tenant_id), **ctx)
@@ -1411,6 +1420,40 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
             return settings_page(request, u, error=f"Stripe refused the key: {e}")
         store.set_connector(u.tenant_id, u.id, "stripe", key, info)
         return settings_page(request, u, saved=True)
+
+    # ---- Adyen (LEA-60)
+    from . import adyen as ad
+
+    @app.post("/settings/adyen")
+    def settings_adyen(request: Request, environment: str = Form("test"), merchant_account: str = Form(""),
+                       username: str = Form(""), password: str = Form(""), first_batch: int = Form(1), remove: str = Form("")):
+        u = owner(request)
+        if remove:
+            store.set_connector(u.tenant_id, u.id, "adyen", None, {})
+            return settings_page(request, u, saved=True)
+        if environment not in ad.HOSTS or not merchant_account.strip() or not username.strip() or not password:
+            return settings_page(request, u, error="Adyen needs the environment, merchant account, report user and password.")
+        creds = {"username": username.strip(), "password": password}
+        settings = {"environment": environment, "merchant_account": merchant_account.strip(), "first_batch": max(1, first_batch),
+                    "username": username.strip()}
+        try:
+            info = ad.check(creds, settings)
+        except ad.AdyenError as e:
+            return settings_page(request, u, error=f"Adyen: {e}")
+        store.set_connector(u.tenant_id, u.id, "adyen", json.dumps(creds), info)
+        return settings_page(request, u, saved=True)
+
+    def adyen_report(tenant_id: int, period: str) -> tuple[str, bytes]:
+        conn = store.connector(tenant_id, "adyen")
+        if not conn:
+            raise ad.AdyenError("Adyen is not connected (Settings).")
+        creds, settings = json.loads(conn[0]), conn[1]
+        start, end = _period(period)
+        data, new_settings = ad.fetch_period(creds, settings, start, end)
+        if new_settings != settings:
+            store.set_connector(tenant_id, None, "adyen", conn[0], new_settings, audit=False)
+        return (f"adyen_{period}.csv", data)
+    store.psp_fetchers = {"adyen": adyen_report}
 
     # ---- Exact Online (roadmap 6.3)
     from . import exact as ex

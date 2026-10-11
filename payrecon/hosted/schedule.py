@@ -106,6 +106,14 @@ def monthly_draft(store, tenant_id: int, today: date, fetch) -> dict | None:
     if any(r["period"] == period for r in store.list_runs(tenant_id, limit=500)):
         return None
     files = [(f"stripe_{period}.csv", fetch(conn[0], ps, today))]
+    for psp, fetcher in (getattr(store, "psp_fetchers", None) or {}).items():     # Adyen (LEA-60), later Mollie
+        if store.connector(tenant_id, psp):
+            try:
+                files.append(fetcher(tenant_id, period))
+            except Exception as e:  # noqa: BLE001 - the month goes on without that PSP, visibly
+                store.log(tenant_id, None, f"{psp}_auto_failed", {"period": period, "error": str(e)}, ok=False)
+                store.add_alert(tenant_id, {"kind": "fetch_failed", "key": f"fetch:{psp}:{period}",
+                                            "message": f"{psp.title()} report for {period} could not be pulled: {e}", "data": {}})
     sources = getattr(store, "exact_sources", None)
     if sources and store.connector(tenant_id, "exact"):
         try:

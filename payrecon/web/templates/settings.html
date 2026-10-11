@@ -94,6 +94,22 @@
   <label for="stripe_key">{{ 'Replace the key' if stripe else 'Restricted key' }}</label><input id="stripe_key" name="stripe_key" placeholder="rk_live_…" autocomplete="off">
   <button type="submit">{{ 'Replace' if stripe else 'Connect' }}</button>
 </form>
+<h2>Adyen connection</h2>
+<p class="muted">Adyen writes one settlement details report per payout batch. Create a <b>report download user</b> in the Customer Area (Developers > API credentials > Create a user of type "Report user", role Merchant Report Download); its name looks like <code>report@Company.YourCompany</code>. payrecon downloads every batch of the period at run time, starting from the first batch number you give. The password is stored encrypted under your company's key.</p>
+<form class="card" method="post" action="/settings/adyen" style="max-width:640px">
+  {% if adyen %}<p>Connected: <b>{{ adyen.environment }}</b>, merchant account {{ adyen.merchant_account }}, batches from {{ adyen.first_batch }}{% if adyen.last_seen_batch %} (last seen {{ adyen.last_seen_batch }}){% endif %}. <button name="remove" value="1" class="secondary">Remove</button></p>{% endif %}
+  <div class="row">
+    <div><label for="ad_env">Environment</label><select id="ad_env" name="environment"><option value="test" {% if not adyen or adyen.environment == 'test' %}selected{% endif %}>test</option><option value="live" {% if adyen and adyen.environment == 'live' %}selected{% endif %}>live</option></select></div>
+    <div><label for="ad_ma">Merchant account</label><input id="ad_ma" name="merchant_account" value="{{ adyen.merchant_account if adyen else '' }}"></div>
+    <div><label for="ad_first">First batch number</label><input id="ad_first" name="first_batch" type="number" min="1" value="{{ adyen.first_batch if adyen else 1 }}" style="min-width:0;width:100px"></div>
+  </div>
+  <div class="row">
+    <div><label for="ad_user">Report user</label><input id="ad_user" name="username" value="{{ adyen.username if adyen else '' }}" placeholder="report@Company.YourCompany"></div>
+    <div><label for="ad_pw">Password</label><input id="ad_pw" type="password" name="password" autocomplete="off"></div>
+  </div>
+  <button type="submit">{{ 'Replace' if adyen else 'Connect' }}</button>
+</form>
+
 {% if user.role == 'owner' %}
 <h2>Delete this workspace</h2>
 <p class="muted">Deletes every run, file, decision, connection and user of {{ tenant.name }}, and destroys the company's data key, so earlier backups cannot be read either. The audit log keeps one final entry. This cannot be undone.</p>
