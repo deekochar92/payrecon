@@ -124,10 +124,16 @@ def monthly_draft(store, tenant_id: int, today: date, fetch) -> dict | None:
             meta = store.create_run(tenant_id, store.owner_id(tenant_id), period, today.isoformat(), files,
                                     {"source": "schedule", "automatic": True})
             st = meta["stats"]
+            no_bank = not any(name.startswith("bank_") for name, _ in files)
+            msg = (f"{period} is reconciled from Stripe and Exact Online: {st['breaks']} break(s) to review, "
+                   f"{st['unexplained']} unexplained.")
+            if no_bank:
+                msg += (" No bank statement in Exact Online for that month, so the payouts are unchecked: import it "
+                        "there or upload the camt.053 and run the month again.")
             store.add_alert(tenant_id, {"kind": "month_ready", "key": f"month:{period}", "run_id": meta["id"],
-                                        "message": f"{period} is reconciled from Stripe and Exact Online: {st['breaks']} break(s) to review, "
-                                                   f"{st['unexplained']} unexplained.", "data": {"period": period}})
-            missing_payout_alerts(store, tenant_id, meta["id"])
+                                        "message": msg, "data": {"period": period}})
+            if not no_bank:                       # without bank data every payout would be "missing": not an alert
+                missing_payout_alerts(store, tenant_id, meta["id"])
             return meta
     meta = store.create_run(tenant_id, store.owner_id(tenant_id), period, today.isoformat(), files,
                             {"draft": True, "source": "schedule"})

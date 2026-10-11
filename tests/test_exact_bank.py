@@ -127,6 +127,18 @@ def test_run_with_bank_from_exact(tmp_path, monkeypatch):
         "/runs", data={"period": "2026-07", "as_of": "2026-08-07", "exact_bank_fetch": "1"}, files=files).text
 
 
+def test_exact_sources_keeps_the_ledger_when_the_bank_journal_is_empty(tmp_path, monkeypatch):
+    """The app's own source function: a bank journal without entries for the month does not cost the ledger."""
+    app, c = connected(tmp_path, monkeypatch)
+    store = app.state.store
+    monkeypatch.setattr(ex, "ledger_json", lambda client, div, accounts, start, end, gl_ids=None: b'{"d":{"results":[]}}')
+    monkeypatch.setattr(ex, "bank_entry_lines", lambda client, div, start, end: [])
+    monkeypatch.setattr(ex, "latest_bank_entry_date", lambda client, div: None)
+    files = store.exact_sources(1, "2026-08")
+    assert [n for n, _ in files] == ["exact_2026-08.json"]
+    assert any(e["action"] == "exact_bank_skipped" and "no bank entries" in json.dumps(e["details"]) for e in store.audit_entries(1))
+
+
 def test_automatic_month_from_schedule(tmp_path, monkeypatch):
     from payrecon.hosted.mail import Mailer
     sent = []
@@ -158,6 +170,16 @@ def test_automatic_month_from_schedule(tmp_path, monkeypatch):
     missing = [b for b in breaks if b["class"] == "missing_payout"]
     assert len([a for a in alerts if a["kind"] == "missing_payout"]) == len(missing)
     assert sch.missing_payout_alerts(store, 1, meta["id"]) == 0
+    # ledger readable but no bank entries in Exact for the month: still a complete month, said so, no payout alerts
+    store.exact_sources = lambda tid, period: [(f"exact_{period}.json", (m / "exact_transactionlines.json").read_bytes())]
+    c.post("/settings/schedule", data={"monthly_enabled": "1", "monthly_day": "3"})
+    n_missing = len([a for a in store.alerts(1) if a["kind"] == "missing_payout"])
+    done = sch.tick(store, datetime(2026, 11, 3, 9, tzinfo=timezone.utc), lambda k, s, e: stripe_csv)
+    meta_nb = store.run_meta(1, done["drafts"][0])
+    assert meta_nb.get("automatic") and not meta_nb.get("draft") and meta_nb["period"] == "2026-10"
+    ready = [a for a in store.alerts(1) if a["kind"] == "month_ready" and a["key"] == "month:2026-10"]
+    assert ready and "payouts are unchecked" in ready[0]["message"]
+    assert len([a for a in store.alerts(1) if a["kind"] == "missing_payout"]) == n_missing
     # when Exact fails, the month falls back to a draft and the failure is logged
     store2 = store
     store2.exact_sources = lambda tid, period: (_ for _ in ()).throw(ex.ExactError("token expired"))

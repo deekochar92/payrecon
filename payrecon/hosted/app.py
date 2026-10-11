@@ -1607,8 +1607,15 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
         return (f"bank_exact_{period}.xml", ex.bank_camt(rows, start, end, int(settings["division"])))
 
     def exact_sources(tenant_id: int, period: str) -> list[tuple[str, bytes]]:
-        """Ledger and bank from Exact for the scheduler's automatic month (LEA-66)."""
-        return [exact_ledger(tenant_id, period), exact_bank(tenant_id, period)]
+        """Ledger and bank from Exact for the scheduler's automatic month (LEA-66). The ledger is required (its
+        failure turns the month into a draft); a bank journal without entries for the month, or a failed bank read,
+        leaves the month complete without a bank statement, logged, and the alert says the payouts are unchecked."""
+        files = [exact_ledger(tenant_id, period)]
+        try:
+            files.append(exact_bank(tenant_id, period))
+        except ex.ExactError as e:
+            store.log(tenant_id, None, "exact_bank_skipped", {"period": period, "error": str(e)}, ok=False)
+        return files
     store.exact_sources = exact_sources
 
     @app.get("/connect/exact")
