@@ -525,6 +525,29 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
                     stripe=store.connector(user.tenant_id, "stripe") is not None,
                     exact=store.connector(user.tenant_id, "exact") is not None, **ctx)
 
+    # ---- operations (LEA-76)
+    from .ops import health as _health
+
+    @app.get("/health")
+    def health(request: Request):
+        body, status = _health(store, app.state)
+        return Response(json.dumps(body), status_code=status, media_type="application/json")
+
+    @app.exception_handler(Exception)
+    async def unexpected(request: Request, exc: Exception):
+        """A 500 is printed to the host's log with the path (never the body) and, when a user is known, written to
+        that tenant's audit log, so a failure is seen without a customer reporting it."""
+        print(f"error: {request.method} {request.url.path}: {type(exc).__name__}: {str(exc)[:300]}", flush=True)
+        u = getattr(request.state, "user", None)
+        if u is not None:
+            try:
+                store.log(u.tenant_id, u.id, "error", {"path": request.url.path, "error": f"{type(exc).__name__}: {str(exc)[:200]}"}, ok=False)
+            except Exception:  # noqa: BLE001
+                pass
+        return HTMLResponse("<!doctype html><title>payrecon</title><body style=\"font-family:system-ui;margin:40px\">"
+                            "<h1>Something went wrong</h1><p>The error is logged. Nothing was booked or changed by a failed "
+                            "request. <a href=\"/\">Back to the workspace</a></p></body>", status_code=500)
+
     # ---- public pages
     @app.get("/", response_class=HTMLResponse)
     def index(request: Request):
@@ -953,6 +976,7 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
     @app.get("/audit", response_class=HTMLResponse)
     def audit_page(request: Request):
         u = current_user(request)
-        return page(request, "audit.html", entries=store.audit_entries(u.tenant_id))
+        return page(request, "audit.html", entries=store.audit_entries(u.tenant_id),
+                    scheduler=getattr(store, "scheduler_status", None))
 
     return app

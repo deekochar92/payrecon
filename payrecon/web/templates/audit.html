@@ -3,6 +3,7 @@
 {% block content %}
 <h1>Audit log</h1>
 <p class="muted">Who did what in this workspace, newest first. Entries are written by the server and cannot be edited.</p>
+{% if scheduler %}<p class="muted">Scheduler: last pass {{ scheduler.last_tick }}{% if scheduler.error %}, <span class="bad">failed: {{ scheduler.error }}</span>{% else %}, {{ scheduler.drafts }} draft(s), {{ scheduler.checks }} check(s), {{ scheduler.errors }} error(s), {{ scheduler.emails }} email(s){% endif %}.</p>{% endif %}
 <div class="wrap"><table><thead><tr><th>When (UTC)</th><th>Who</th><th>Action</th><th>Details</th></tr></thead><tbody>
 {% for e in entries %}<tr class="{{ '' if e.ok else 'st-dismissed' }}"><td>{{ e.at.strftime('%Y-%m-%d %H:%M:%S') }}</td><td>{{ e.who }}</td><td>{{ e.action }}{% if not e.ok %} <span class="bad">failed</span>{% endif %}</td><td class="muted">{{ e.details | tojson if e.details else '' }}</td></tr>{% endfor %}
 </tbody></table></div>

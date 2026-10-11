@@ -161,9 +161,15 @@ def tick(store, now: datetime | None = None, fetch=None) -> dict:
 def start_scheduler(store, interval_seconds: int = 600) -> threading.Thread:
     def loop():
         while True:
+            at = datetime.now(timezone.utc).isoformat(timespec="seconds")
             try:
-                tick(store)
+                done = tick(store)
+                store.scheduler_status = {"last_tick": at, "drafts": len(done["drafts"]), "checks": len(done["checks"]),
+                                          "errors": len(done["errors"]), "emails": done["emails"]}
+                if done["errors"]:
+                    print(f"scheduler: {done['errors']}", flush=True)
             except Exception as e:  # noqa: BLE001
+                store.scheduler_status = {"last_tick": at, "error": str(e)[:200]}
                 print(f"scheduler: {e}", flush=True)
             time.sleep(interval_seconds)
     t = threading.Thread(target=loop, name="payrecon-scheduler", daemon=True)
