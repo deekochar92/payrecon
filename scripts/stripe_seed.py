@@ -13,6 +13,9 @@ object carries metadata order_id=ORD-... and payrecon_seed=1. Requests use idemp
 the run label (today's date in Europe/Amsterdam by default), so re-running the same day creates nothing twice;
 refund keys also name the payment they refund, so a re-run that finds new refund targets is safe.
 
+The hosted app's Settings page offers the same seeding for a test-mode Stripe connection (payrecon/hosted/seed.py,
+same plan and idempotency keys), for an owner who cannot run this script on a machine of their own.
+
 Stdlib only. Stripe's test payment-method tokens are used, never card numbers:
   pm_card_bypassPending   funds go straight to the available balance, so the next automatic payout takes them
   pm_card_createDispute   the charge succeeds and is disputed as fraudulent right away

@@ -43,11 +43,13 @@ def _flatten(params: dict, prefix: str = "") -> list[tuple[str, str]]:
     return out
 
 
-def _call(key: str, method: str, path: str, params: dict | None = None, raw: bool = False):
+def _call(key: str, method: str, path: str, params: dict | None = None, raw: bool = False, idem: str | None = None):
     data = urllib.parse.urlencode(_flatten(params or {})).encode() if method == "POST" else None
     url = path if path.startswith("http") else f"{API}{path}"
     req = urllib.request.Request(url, data=data, method=method)
     req.add_header("Authorization", "Basic " + base64.b64encode(f"{key}:".encode()).decode())
+    if idem:
+        req.add_header("Idempotency-Key", idem)
     try:
         with urllib.request.urlopen(req, timeout=120) as resp:
             body = resp.read()

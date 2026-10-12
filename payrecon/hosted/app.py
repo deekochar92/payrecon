@@ -1526,6 +1526,26 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
         store.set_connector(u.tenant_id, u.id, "stripe", key, info)
         return settings_page(request, u, saved=True)
 
+    @app.post("/settings/stripe/seed")
+    def settings_stripe_seed(request: Request):
+        """Test mode only: one day's sandbox payments with the connected key (the key never leaves the workspace)."""
+        u = owner(request)
+        conn = store.connector(u.tenant_id, "stripe")
+        if not conn or conn[1].get("mode") != "test":
+            return settings_page(request, u, error="Sandbox data needs a Stripe connection in test mode.")
+        from . import seed
+        try:
+            r = seed.seed_sandbox(conn[0])
+        except Exception as e:  # noqa: BLE001
+            msg = str(e)
+            if "HTTP 403" in msg or "HTTP 401" in msg:
+                msg += (" The connected key cannot create payments: replace it with the sandbox's secret key (sk_test_…, "
+                        "Developers > API keys), or give the restricted key Payment Intents: Write and Refunds: Write.")
+            store.log(u.tenant_id, u.id, "stripe_seed_failed", {"error": str(e)[:200]}, ok=False)
+            return settings_page(request, u, error=f"Stripe sandbox: {msg}")
+        store.log(u.tenant_id, u.id, "stripe_seeded", {k: v for k, v in r.items() if k != "account"})
+        return settings_page(request, u, saved=True, notice=seed.describe(r))
+
     # ---- Adyen (LEA-60)
     from . import adyen as ad
 
