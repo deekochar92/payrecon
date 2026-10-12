@@ -32,8 +32,12 @@ services:
       # LLM layer (roadmap 6.5): prose only, numbers checked against the engine; set by the owner, never in the repo
       - key: ANTHROPIC_API_KEY
         sync: false
+      # Custom domain (LEA-78): once app.<domain> points at this service, set PAYRECON_PUBLIC_URL to it (links in
+      # emails, canonical redirect from the onrender.com name) and PAYRECON_DEMO_URL to the demo's domain.
       - key: PAYRECON_PUBLIC_URL
         value: https://payrecon-ot7p.onrender.com
+      - key: PAYRECON_DEMO_URL
+        sync: false
 databases:
   - name: payrecon-db
     region: frankfurt

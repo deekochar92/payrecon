@@ -12,7 +12,7 @@
 </div>
 <div class="card" style="background:var(--card);border-radius:12px;padding:16px 18px;margin:12px 0">
   <b>Try it without an account</b>
-  <p class="muted">The public demo runs on synthetic data: <a href="https://payrecon-ddc8.vercel.app">payrecon-ddc8.vercel.app</a>, including a worked example small enough to check by hand.</p>
+  <p class="muted">The public demo runs on synthetic data: <a href="{{ demo_url }}">{{ demo_url.split("//")[-1] }}</a>, including a worked example small enough to check by hand.</p>
 </div>
 </div>
 {% endblock %}

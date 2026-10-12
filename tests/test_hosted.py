@@ -162,6 +162,22 @@ def test_audit_log_and_csrf(app):
     assert r.status_code == 303
 
 
+def test_render_hostname_redirects_to_the_custom_domain(app, monkeypatch):
+    a = client_for(app, "Acme BV", "a@acme.test")
+    assert a.get("/settings", headers={"host": "payrecon-ot7p.onrender.com"}).status_code == 200   # no domain yet
+    monkeypatch.setenv("PAYRECON_PUBLIC_URL", "https://app.example.com/")
+    r = a.get("/settings?x=1", headers={"host": "payrecon-ot7p.onrender.com"}, follow_redirects=False)
+    assert r.status_code == 301 and r.headers["location"] == "https://app.example.com/settings?x=1"
+    r = a.get("/runs", headers={"host": "10.0.0.5:10000", "x-forwarded-host": "payrecon-ot7p.onrender.com"}, follow_redirects=False)
+    assert r.status_code == 301 and r.headers["location"] == "https://app.example.com/runs"
+    assert a.get("/health", headers={"host": "payrecon-ot7p.onrender.com"}).status_code == 200
+    assert a.get("/settings", headers={"host": "app.example.com"}).status_code == 200
+    assert a.post("/runs/synthetic", data={"seed": "3"}, headers={"host": "payrecon-ot7p.onrender.com", "origin": "https://payrecon-ot7p.onrender.com"},
+                  follow_redirects=False).status_code == 303
+    monkeypatch.setenv("PAYRECON_DEMO_URL", "https://example.com")
+    assert 'href="https://example.com">example.com</a>' in TestClient(app).get("/", headers={"host": "app.example.com"}).text
+
+
 def test_wrong_secret_cannot_read_tenant_data(tmp_path):
     app1 = create_hosted_app(f"sqlite:///{tmp_path}/t.db", SECRET)
     a = client_for(app1, "Acme BV", "a@acme.test")
