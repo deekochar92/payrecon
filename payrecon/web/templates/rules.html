@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}payrecon · rules{% endblock %}
 {% block content %}
+<p class="eyebrow">Workspace</p>
 <h1>Rules learned from your decisions</h1>
 <p class="muted">payrecon watches how you decide. When breaks of the same shape were always decided the same way (at least twice, never otherwise), it proposes a rule. A rule only becomes active when you accept it; before that, you see what it would have done on your {{ runs }} past run(s). Rules re-label and pre-decide; they never change an amount or the proof.</p>
 {% if error %}<div class="error">{{ error }}</div>{% endif %}

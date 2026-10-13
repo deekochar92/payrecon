@@ -1,24 +1,25 @@
 {% extends "base.html" %}
 {% block title %}payrecon · {{ tenant.name }}{% endblock %}
 {% block content %}
+<p class="eyebrow">Workspace</p>
 <h1>{{ tenant.name }}</h1>
-<p class="muted">Reconcile a month: drop the PSP settlement exports, the bank statement and the ledger export. Formats are detected from the file contents; names don't matter.{% if not stripe %} Connect Stripe under <a href="/settings">Settings</a> to pull its report instead of uploading it.{% endif %}</p>
+<p class="lede">Reconcile a month: drop the PSP settlement exports, the bank statement and the ledger export. Formats are detected from the file contents; names don't matter.{% if not stripe %} Connect Stripe under <a href="/settings">Settings</a> to pull its report instead of uploading it.{% endif %}</p>
 
 {% if error %}<div class="error">{{ error }}</div>{% endif %}
 {% if notice %}<p class="ok">{{ notice }}</p>{% endif %}
 {% if onboarding %}
-<div class="card" style="background:var(--card);border-radius:12px;padding:16px 18px;margin:12px 0" id="onboarding">
+<div class="card" id="onboarding">
   <b>Getting started</b> <span class="muted">· {{ onboarding.done }} of {{ onboarding.steps | length }} done{% if onboarding.next %} · next: <a href="{{ onboarding.next.href or '#' }}">{{ onboarding.next.title }}</a>{% endif %}</span>
-  <ol style="margin:10px 0 0;padding-left:22px">
-  {% for s in onboarding.steps %}<li style="margin:6px 0;{% if s.done %}color:var(--muted){% endif %}">{% if s.done %}✓ {% endif %}{% if s.href and not s.done %}<a href="{{ s.href }}"><b>{{ s.title }}</b></a>{% else %}<b>{{ s.title }}</b>{% endif %}{% if not s.done %}<div class="muted" style="font-size:12px">{{ s.text }}</div>{% endif %}</li>{% endfor %}
+  <ol class="steps">
+  {% for s in onboarding.steps %}<li{% if s.done %} class="done"{% endif %}><div>{% if s.done %}✓ {% endif %}{% if s.href and not s.done %}<a href="{{ s.href }}"><b>{{ s.title }}</b></a>{% else %}<b>{{ s.title }}</b>{% endif %}{% if not s.done %}<div class="hint">{{ s.text }}</div>{% endif %}</div></li>{% endfor %}
   </ol>
-  {% if user.role == 'owner' %}<form method="post" action="/onboarding/dismiss" style="margin:8px 0 0"><button class="secondary" style="margin:0;padding:3px 8px;font-size:12px">Hide this list</button></form>{% endif %}
+  {% if user.role == 'owner' %}<form method="post" action="/onboarding/dismiss" style="margin:12px 0 0"><button class="secondary small">Hide this list</button></form>{% endif %}
 </div>
 {% endif %}
 {% if alerts %}
 <h2>Alerts</h2>
 <table><tbody>
-{% for a in alerts %}<tr><td class="muted" style="white-space:nowrap">{{ a.created_at.strftime('%-d %b') }}</td><td>{{ a.message }}{% if a.run_id %} <a href="#draft-{{ a.run_id }}">Complete it below.</a>{% endif %}</td><td><form method="post" action="/alerts/{{ a.id }}/seen" style="margin:0"><button class="secondary" style="margin:0;padding:3px 8px;font-size:12px">Seen</button></form></td></tr>{% endfor %}
+{% for a in alerts %}<tr><td class="muted" style="white-space:nowrap">{{ a.created_at.strftime('%-d %b') }}</td><td>{{ a.message }}{% if a.run_id %} <a href="#draft-{{ a.run_id }}">Complete it below.</a>{% endif %}</td><td class="num"><form method="post" action="/alerts/{{ a.id }}/seen" style="margin:0"><button class="secondary small">Seen</button></form></td></tr>{% endfor %}
 </tbody></table>
 {% endif %}
 {% for d in drafts %}
@@ -26,8 +27,8 @@
   <b>Draft for {{ d.period }}</b> <span class="muted">· Stripe report pulled on {{ d.as_of }} ({{ d.stats.settlement_lines_in_period }} lines, {{ d.stats.payouts_in_period }} payouts)</span>
   <label for="files-{{ d.id }}">Add the bank statement (camt.053){% if not exact %} and the ledger export{% endif %} to complete it</label>
   <input id="files-{{ d.id }}" type="file" name="files" multiple>
-  {% if exact %}<label style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" name="exact_fetch" value="1" checked style="min-width:0"> Read the ledger from Exact Online</label>
-  <label style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" name="exact_bank_fetch" value="1" style="min-width:0"> Read the bank statement from Exact Online's bank journal</label>{% endif %}
+  {% if exact %}<label class="check"><input type="checkbox" name="exact_fetch" value="1" checked> Read the ledger from Exact Online</label>
+  <label class="check"><input type="checkbox" name="exact_bank_fetch" value="1"> Read the bank statement from Exact Online's bank journal</label>{% endif %}
   <div class="row"><div><label>Data pulled on</label><input type="date" name="as_of" value="{{ as_of }}" required></div></div>
   <button type="submit">Complete reconciliation</button>
 </form>
@@ -40,37 +41,39 @@
 
 <div class="grid">
 <form class="card" method="post" action="/runs" enctype="multipart/form-data" id="reconcile">
+  <b>Reconcile a month</b>
   <label for="files">Files (up to one per source: Stripe, Mollie, Adyen, camt.053, ledger, or one anonymised bundle)</label>
   <input id="files" type="file" name="files" multiple>
   <div class="row">
     <div><label for="period">Period (YYYY-MM)</label><input id="period" name="period" value="{{ period }}" pattern="\d{4}-\d{2}" required></div>
     <div><label for="as_of">Data pulled on</label><input id="as_of" type="date" name="as_of" value="{{ as_of }}" required></div>
   </div>
-  {% if stripe %}<label style="display:flex;gap:8px;align-items:center;margin-top:12px"><input type="checkbox" name="stripe_fetch" value="1" checked style="min-width:0"> Pull the Stripe payout report for this period (no Stripe file needed)</label>{% endif %}
-  {% if adyen %}<label style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" name="adyen_fetch" value="1" checked style="min-width:0"> Download the Adyen settlement reports of this period (no Adyen file needed)</label>{% endif %}
-  {% if mollie %}<label style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" name="mollie_fetch" value="1" checked style="min-width:0"> Read the Mollie settlements of this period (no Mollie file needed)</label>{% endif %}
-  {% if exact %}<label style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" name="exact_fetch" value="1" checked style="min-width:0"> Read the ledger from Exact Online for this period (no ledger export needed)</label>
-  <label style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" name="exact_bank_fetch" value="1" style="min-width:0"> Read the bank statement from Exact Online's bank journal (no camt.053 needed)</label>{% endif %}
+  {% if stripe %}<label class="check"><input type="checkbox" name="stripe_fetch" value="1" checked> Pull the Stripe payout report for this period (no Stripe file needed)</label>{% endif %}
+  {% if adyen %}<label class="check"><input type="checkbox" name="adyen_fetch" value="1" checked> Download the Adyen settlement reports of this period (no Adyen file needed)</label>{% endif %}
+  {% if mollie %}<label class="check"><input type="checkbox" name="mollie_fetch" value="1" checked> Read the Mollie settlements of this period (no Mollie file needed)</label>{% endif %}
+  {% if exact %}<label class="check"><input type="checkbox" name="exact_fetch" value="1" checked> Read the ledger from Exact Online for this period (no ledger export needed)</label>
+  <label class="check"><input type="checkbox" name="exact_bank_fetch" value="1"> Read the bank statement from Exact Online's bank journal (no camt.053 needed)</label>{% endif %}
   <button type="submit">Reconcile</button>
 </form>
 
 <form class="card" method="post" action="/runs/synthetic" id="synthetic">
+  <b>Synthetic month</b>
   <label for="seed">No files at hand? Run a synthetic month with planted breaks</label>
   <input id="seed" type="number" name="seed" value="3" min="0" max="9999">
   <button type="submit" class="secondary">Run synthetic month</button>
-  <p class="muted">Generates Stripe, Mollie, Adyen, camt.053 and ledger files in their real formats, then reconciles them like an upload.</p>
-  {% if stripe %}<p class="muted">Stripe is connected: <button type="submit" form="checks" class="secondary" style="margin:0;padding:4px 10px;font-size:12px">Check Stripe now</button> (fee rate, disputes, reserves; also runs daily when scheduled under Settings).</p>{% endif %}
+  <p class="hint" style="margin-top:12px">Generates Stripe, Mollie, Adyen, camt.053 and ledger files in their real formats, then reconciles them like an upload.</p>
+  {% if stripe %}<p class="hint" style="margin-top:10px">Stripe is connected: <button type="submit" form="checks" class="secondary small">Check Stripe now</button> (fee rate, disputes, reserves; also runs daily when scheduled under Settings).</p>{% endif %}
 </form>
 {% if stripe %}<form id="checks" method="post" action="/checks/run"></form>{% endif %}
 </div>
 
 {% if runs %}
 <h2>Runs</h2>
-<table><thead><tr><th>Run</th><th>Period</th><th>Files</th><th>Breaks</th><th>Unexplained</th></tr></thead><tbody>
-{% for r in runs %}<tr><td><a href="/runs/{{ r.id }}">{{ r.id }}</a>{% if r.synthetic_seed is defined %} <span class="muted">synthetic</span>{% endif %}</td><td>{{ r.period }}{% if closed and r.id in closed %} <span class="badge confirmed">closed</span>{% endif %}</td><td class="muted">{{ r.files | map(attribute='kind') | join(', ') }}</td><td>{{ r.stats.breaks }}</td><td class="{{ 'ok' if r.stats.unexplained == 0 else 'bad' }}">{{ r.stats.unexplained }}</td></tr>{% endfor %}
-</tbody></table>
+<div class="wrap"><table><thead><tr><th>Period</th><th>Run</th><th>Sources</th><th class="num">Breaks</th><th class="num">Unexplained</th></tr></thead><tbody>
+{% for r in runs %}<tr><td><a href="/runs/{{ r.id }}"><b>{{ r.period }}</b></a>{% if closed and r.id in closed %} <span class="badge confirmed">closed</span>{% endif %}{% if r.synthetic_seed is defined %} <span class="badge">synthetic</span>{% endif %}</td><td class="mono" style="font-size:12px"><a href="/runs/{{ r.id }}" class="muted">{{ r.id }}</a></td><td class="muted">{{ r.files | map(attribute='kind') | join(', ') }}</td><td class="num">{{ r.stats.breaks }}</td><td class="num {{ 'ok' if r.stats.unexplained == 0 else 'bad' }}">{{ r.stats.unexplained }}</td></tr>{% endfor %}
+</tbody></table></div>
 {% else %}
 <h2>Accepted formats</h2>
-<table><tbody>{% for k, v in kinds.items() %}<tr><td class="muted">{{ k }}</td><td>{{ v }}</td></tr>{% endfor %}</tbody></table>
+<table><tbody>{% for k, v in kinds.items() %}<tr><td class="muted" style="width:160px">{{ k }}</td><td>{{ v }}</td></tr>{% endfor %}</tbody></table>
 {% endif %}
 {% endblock %}

@@ -86,22 +86,40 @@ def write_entries(res: Result, path: Path, cfg: Config | None = None, decisions:
     return n
 
 
-REPORT_CSS = """:root{--bg:#fff;--fg:#1d1d1f;--muted:#6e6e73;--line:#e5e5ea;--ok:#1a7f37;--bad:#c62828;--card:#f6f6f8}
-@media (prefers-color-scheme:dark){:root{--bg:#131316;--fg:#ececf0;--muted:#9a9aa3;--line:#2c2c33;--ok:#5bd17a;--bad:#ff7a7a;--card:#1c1c21}}
-body{font:14px/1.45 -apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--fg);margin:0;padding:24px 16px;max-width:1200px;margin:auto}
-h1{font-size:22px;margin:0 0 4px} h2{font-size:17px;margin:28px 0 8px} h3{font-size:15px;margin:22px 0 6px}
-.muted{color:var(--muted);font-weight:400} .kpis{display:flex;gap:12px;flex-wrap:wrap;margin:16px 0}
-.kpi{background:var(--card);border-radius:10px;padding:10px 14px;min-width:130px} .kpi b{display:block;font-size:20px}
-table{border-collapse:collapse;width:100%;font-size:13px} th,td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}
-th{color:var(--muted);font-weight:500} .num{white-space:nowrap;text-align:right} .je{white-space:nowrap;font-family:ui-monospace,monospace;font-size:12px}
+REPORT_CSS = """:root{--bg:#f4f1ea;--surface:#fffdf8;--fg:#1b1a16;--muted:#6d685d;--line:#dcd7cb;--line2:#a9a396;--ok:#1d6b3a;--bad:#a9331f;--warn:#8a5a00;--accent:#2a4a7a;--serif:"Iowan Old Style","Palatino Linotype","Book Antiqua",Palatino,Georgia,"Times New Roman",serif;--sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace}
+@media (prefers-color-scheme:dark){:root{--bg:#171613;--surface:#1f1e1a;--fg:#ebe6da;--muted:#9b9587;--line:#2f2d27;--line2:#55524a;--ok:#75cf8f;--bad:#ff8b76;--warn:#e0b25a;--accent:#9cb9e8}}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.5 var(--sans);background:var(--bg);color:var(--fg);-webkit-font-smoothing:antialiased;font-variant-numeric:tabular-nums lining-nums}
+.sheet{max-width:1180px;margin:0 auto;padding:40px 24px 80px}
+h1,h2,h3{font-family:var(--serif);font-weight:500;letter-spacing:-.01em;margin:0}
+h1{font-size:30px;line-height:1.15;margin:0 0 6px} h2{font-size:21px;margin:40px 0 10px;padding-top:14px;border-top:1px solid var(--line2)} h3{font-size:17px;margin:30px 0 8px}
+a{color:var(--accent);text-decoration:none} a:hover{text-decoration:underline;text-underline-offset:2px}
+.muted{color:var(--muted);font-weight:400}
+.eyebrow{font:500 11px/1.4 var(--sans);letter-spacing:.12em;text-transform:uppercase;color:var(--muted);margin:0 0 10px}
+.statement-head{display:flex;justify-content:space-between;align-items:flex-start;gap:24px;flex-wrap:wrap;margin-top:8px}
+.seal{flex:none;display:inline-flex;flex-direction:column;align-items:center;justify-content:center;width:116px;height:116px;border-radius:50%;border:2px solid var(--ok);box-shadow:inset 0 0 0 3px var(--bg),inset 0 0 0 4px var(--ok);color:var(--ok);font:500 15px/1.1 var(--serif);text-align:center;letter-spacing:.1em;text-transform:uppercase;transform:rotate(-8deg);margin:4px 8px 0 0}
+.seal small{display:block;font:11px/1.25 var(--sans);letter-spacing:.02em;text-transform:none;margin-top:5px;max-width:86px}
+.seal.open{border-color:var(--bad);color:var(--bad);box-shadow:inset 0 0 0 3px var(--bg),inset 0 0 0 4px var(--bad)}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(108px,1fr));margin:22px 0 8px;border-top:1px solid var(--line2);border-bottom:1px solid var(--line)}
+.kpi{padding:14px 14px 12px;border-left:1px solid var(--line);font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.kpi:first-child{border-left:0;padding-left:0}
+.kpi b{display:block;font:500 26px/1.1 var(--serif);letter-spacing:0;color:var(--fg);margin-bottom:6px;text-transform:none}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th,td{border-bottom:1px solid var(--line);padding:8px 10px;text-align:left;vertical-align:top}
+th{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);font-weight:500;border-bottom:1px solid var(--line2);padding-bottom:6px}
+td:first-child,th:first-child{padding-left:0} td:last-child,th:last-child{padding-right:0}
+.num{white-space:nowrap;text-align:right} th.num{text-align:right}
+table.proof td:not(:first-child),table.proof th:not(:first-child){text-align:right;white-space:nowrap}
+table.proof td{padding-top:11px;padding-bottom:11px}
+.je{white-space:nowrap;font-family:var(--mono);font-size:12px}
 .ok{color:var(--ok);font-weight:600} .bad{color:var(--bad);font-weight:600} .wrap{overflow-x:auto}
-.notice{background:var(--card);border-left:3px solid var(--muted);border-radius:8px;padding:10px 14px;margin:14px 0}
+.notice{background:var(--surface);border:1px solid var(--line);border-left:3px solid var(--line2);padding:12px 16px;margin:16px 0}
 """
 
 
 def render_html(res: Result) -> str:
     return (f"""<!doctype html><html><head><meta charset="utf-8"><title>Payout reconciliation {res.period_start:%B %Y}</title>
-<style>{REPORT_CSS}</style></head><body>{render_body(res)}</body></html>""")
+<style>{REPORT_CSS}</style></head><body><main class="sheet">{render_body(res)}</main></body></html>""")
 
 
 def render_body(res: Result) -> str:
@@ -128,8 +146,16 @@ def render_proof(res: Result) -> str:
                   "nothing can confirm what the ledger says. Every posting on the clearing accounts is listed below as a break "
                   "with no PSP counterpart, and no entry is proposed. These are not errors in the ledger: add the Stripe, Mollie "
                   "or Adyen report (and the bank statement) and run the month again to reconcile.</div>")
-    return f"""<h1>Payout reconciliation · {res.period_start:%-d %b} – {res.period_end:%-d %b %Y}</h1>
-<div class="muted">Data as of {res.as_of:%-d %b %Y} · generated by payrecon M0</div>
+    seal = ""
+    if res.proofs and not notice:
+        open_amount = sum((p.unexplained for p in res.proofs), Decimal("0"))
+        if open_amount == 0:
+            seal = '<div class="seal" title="Every difference between the ledger and the PSP data is explained">Tied out<small>to the cent</small></div>'
+        else:
+            seal = f'<div class="seal open" title="Part of the difference is not explained yet">Open<small>{eur(open_amount)} unexplained</small></div>'
+    return f"""<header class="statement-head"><div><p class="eyebrow">Statement of PSP clearing accounts</p>
+<h1>Payout reconciliation · {res.period_start:%-d %b} – {res.period_end:%-d %b %Y}</h1>
+<div class="muted">Data as of {res.as_of:%-d %b %Y} · generated by payrecon M0</div></div>{seal}</header>
 {notice}
 <div class="kpis">
 <div class="kpi"><b>{s['settlement_lines_in_period']:,}</b>settlement lines</div>
@@ -143,7 +169,7 @@ def render_proof(res: Result) -> str:
 </div>
 <h2>Clearing-account proof</h2>
 <p class="muted">Expected closing = opening + sales + refunds + chargebacks + fees + payouts arrived. The difference to the ledger must be fully explained by the breaks below.</p>
-<div class="wrap"><table><thead><tr><th>PSP</th><th>Opening</th><th>Sales</th><th>Refunds</th><th>Chargebacks</th><th>Fees</th><th>Payouts arrived</th><th>Expected closing</th><th>Ledger closing</th><th>Difference</th><th>Explained</th><th>Unexplained</th></tr></thead><tbody>{proof_rows}</tbody></table></div>
+<div class="wrap"><table class="proof"><thead><tr><th>PSP</th><th>Opening</th><th>Sales</th><th>Refunds</th><th>Chargebacks</th><th>Fees</th><th>Payouts arrived</th><th>Expected closing</th><th>Ledger closing</th><th>Difference</th><th>Explained</th><th>Unexplained</th></tr></thead><tbody>{proof_rows}</tbody></table></div>
 """
 
 
@@ -165,7 +191,7 @@ def render_breaks(res: Result) -> str:
                         f"<td>{e(b.explanation)}</td><td class='je'>{je or '—'}</td></tr>")
         total = sum((b.amount for b in bs), Decimal("0"))
         groups.append(f"<h3>{e(BREAK_LABELS[cls])} <span class='muted'>· {len(bs)} · {eur(total)}</span></h3>"
-                      f"<table><thead><tr><th>PSP</th><th>Amount</th><th>What happened</th>"
+                      f"<table><thead><tr><th>PSP</th><th class='num'>Amount</th><th>What happened</th>"
                       f"<th>Proposed entry</th></tr></thead><tbody>{''.join(rows)}</tbody></table>")
     return f"""<h2>Breaks</h2>
 <div class="wrap">{''.join(groups)}</div>

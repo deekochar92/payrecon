@@ -1,11 +1,13 @@
 {% extends "base.html" %}
 {% block title %}payrecon · new password{% endblock %}
 {% block content %}
+<div class="auth">
 <h1>Choose a new password</h1>
 {% if error %}<div class="error">{{ error }} <a href="/forgot">Request a new link</a>.</div>{% endif %}
-<form class="card" method="post" action="/reset/{{ tok }}" style="max-width:420px">
+<form class="card" method="post" action="/reset/{{ tok }}">
   <label for="password">New password (10+ characters)</label><input id="password" type="password" name="password" minlength="10" required autocomplete="new-password">
   <button type="submit">Set password and log in</button>
   <p class="muted">Every other session of this account is signed out.</p>
 </form>
+</div>
 {% endblock %}

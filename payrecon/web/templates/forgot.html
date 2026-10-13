@@ -1,15 +1,17 @@
 {% extends "base.html" %}
 {% block title %}payrecon · reset password{% endblock %}
 {% block content %}
+<div class="auth">
 <h1>Reset your password</h1>
 {% if sent %}
 <p class="ok">If {{ email }} has an account, a link to set a new password is on its way. It is valid for two hours.</p>
 {% if not mail %}<p class="muted">Email is not set up on this server yet, so nothing was sent. The workspace owner can create a new account via an invitation.</p>{% endif %}
 {% else %}
-<form class="card" method="post" action="/forgot" style="max-width:420px">
+<form class="card" method="post" action="/forgot">
   <label for="email">Email</label><input id="email" type="email" name="email" value="{{ email or '' }}" required>
   <button type="submit">Send me a link</button>
   <p class="muted"><a href="/login">Back to log in</a></p>
 </form>
 {% endif %}
+</div>
 {% endblock %}

@@ -4,7 +4,7 @@
 <h1>Payout reconciliation, proven to the cent</h1>
 <p class="muted">payrecon matches Stripe, Mollie and Adyen settlements against the bank statement and the ledger's PSP clearing accounts. Every difference comes out as one of 12 classified breaks, with a plain explanation and a proposed journal entry that imports into Exact Online.</p>
 
-<div class="card" style="background:var(--card);border-radius:12px;padding:16px 18px;margin:12px 0">
+<div class="card">
   <b>Start small: <a href="/demo/example">the worked example</a>.</b>
   <p class="muted">One PSP, five sales, one refund, two payouts, and two mistakes hidden in the ledger. Every record is on the page, so you can add it up yourself and see the engine reach the same figures.</p>
 </div>
@@ -15,7 +15,7 @@
   <button type="submit">Reconcile it</button>
   <p class="muted">A generated month: ~2,000 settlement lines across three PSPs, a camt.053 statement, an Exact Online ledger, and a dozen planted mistakes to find. Same seed, same month, every time. Try {% for s in seeds %}<a href="/demo/{{ s }}">seed {{ s }}</a>{{ ", " if not loop.last }}{% endfor %}.</p>
 </form>
-<div class="card" style="background:var(--card);border-radius:12px;padding:16px 18px;margin:12px 0">
+<div class="card">
   <b>Your own files never come here.</b>
   <p class="muted">This demo is stateless: nothing you do is stored, and there is no upload. Real exports are reconciled on your own machine with <code>python -m payrecon serve</code>, and if a month has to be shared, the anonymiser strips every name and hashes every reference first.</p>
   <p class="muted"><a href="https://github.com/deekochar92/payrecon">Source and documentation</a></p>

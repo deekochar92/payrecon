@@ -1,15 +1,17 @@
 {% extends "base.html" %}
 {% block title %}payrecon · invitation{% endblock %}
 {% block content %}
+<div class="auth">
 {% if inv %}
 <h1>Join {{ inv.company }}</h1>
 <p class="muted">{{ inv.by }} invited <b>{{ inv.email }}</b> as {{ inv.role }}. Choose a password to accept.</p>
 {% else %}<h1>Invitation</h1>{% endif %}
 {% if error %}<div class="error">{{ error }}</div>{% endif %}
 {% if inv %}
-<form class="card" method="post" action="/invite/{{ tok }}" style="max-width:420px">
+<form class="card" method="post" action="/invite/{{ tok }}">
   <label for="password">Password (10+ characters)</label><input id="password" type="password" name="password" minlength="10" required autocomplete="new-password">
   <button type="submit">Accept and log in</button>
 </form>
 {% endif %}
+</div>
 {% endblock %}

@@ -2,17 +2,51 @@
 {% block title %}payrecon{% endblock %}
 {% block content %}
 {% if notice %}<p class="ok">{{ notice }}</p>{% endif %}
-<h1>Payout reconciliation, proven to the cent</h1>
-<p class="muted">payrecon matches Stripe, Mollie and Adyen settlements against the bank statement and the ledger's PSP clearing accounts. Every difference comes out as one of 12 classified breaks, with a plain explanation and a journal entry that imports into Exact Online.</p>
+<style>
+.hero{max-width:860px;margin:4vh 0 44px} .hero h1{font-size:clamp(34px,5.2vw,58px);line-height:1.05;letter-spacing:-.02em;max-width:15ch}
+.hero .lede{font-size:18px;max-width:640px;margin-top:22px} .hero .cta{display:flex;gap:22px;align-items:center;margin-top:28px} .hero .cta button{margin:0;padding:12px 20px;font-size:14px}
+.formula{font-family:var(--serif);font-size:19px;line-height:1.7;letter-spacing:-.005em;border-top:1px solid var(--line2);border-bottom:1px solid var(--line2);padding:22px 0;margin:10px 0;display:grid;grid-template-columns:1fr auto;gap:0 32px;align-items:center}
+.formula .lines>span{display:block} .formula .lines .sum{border-top:1px solid var(--fg);margin-top:6px;padding-top:6px;font-weight:600}
+.formula .op{display:inline-block;width:1.4em;color:var(--muted)}
+.classes{columns:3;column-gap:28px;font-size:13px;margin:14px 0 0;padding:0;list-style:none} .classes li{padding:5px 0;border-bottom:1px solid var(--line);break-inside:avoid}
+.classes li i{font-style:normal;color:var(--muted);display:inline-block;width:26px}
+@media(max-width:860px){.formula{grid-template-columns:1fr;font-size:17px}.formula .seal{justify-self:start;margin-top:18px}.classes{columns:1}}
+</style>
+<section class="hero">
+  <p class="eyebrow">Payout reconciliation · Stripe, Mollie, Adyen · Exact Online</p>
+  <h1>Payout reconciliation, proven to the cent</h1>
+  <p class="lede">payrecon matches Stripe, Mollie and Adyen settlements against the bank statement and the ledger's PSP clearing accounts. Every difference comes out as one of 12 classified breaks, with a plain explanation and a journal entry that imports into Exact Online.</p>
+  <p class="cta"><a href="/signup"><button type="button">Create an account</button></a> <a href="/login">Log in</a></p>
+</section>
+
 <div class="grid">
-<div class="card" style="background:var(--card);border-radius:12px;padding:16px 18px;margin:12px 0">
+<div class="card">
   <b>Your company's workspace</b>
   <p class="muted">Upload the month's exports or pull the Stripe report directly, review the breaks with your team, download the Exact import file. Everything is stored encrypted under a key that exists only for your company, in the EU.</p>
-  <p><a href="/signup"><button type="button">Create an account</button></a> <a href="/login" style="margin-left:12px">Log in</a></p>
 </div>
-<div class="card" style="background:var(--card);border-radius:12px;padding:16px 18px;margin:12px 0">
+<div class="card">
   <b>Try it without an account</b>
   <p class="muted">The public demo runs on synthetic data: <a href="{{ demo_url }}">{{ demo_url.split("//")[-1] }}</a>, including a worked example small enough to check by hand.</p>
 </div>
 </div>
+
+<p class="eyebrow" style="margin-top:56px">How a month is proven</p>
+<div class="formula">
+  <div class="lines">
+    <span><span class="op"> </span>Opening balance of the clearing account</span>
+    <span><span class="op">+</span>Sales the PSP settled</span>
+    <span><span class="op">−</span>Refunds and chargebacks</span>
+    <span><span class="op">−</span>Fees the PSP kept</span>
+    <span><span class="op">−</span>Payouts that reached the bank</span>
+    <span class="sum"><span class="op">=</span>Expected closing, against the ledger's closing</span>
+    <span class="muted" style="font-family:var(--sans);font-size:14px;margin-top:10px;line-height:1.5">Any difference is explained by named breaks, each with a proposed entry. Nothing is estimated and no amount is written by a model: every figure is arithmetic on your files.</span>
+  </div>
+  <div class="seal">Tied out<small>to the cent</small></div>
+</div>
+<p class="eyebrow" style="margin-top:30px">The twelve break classes</p>
+<ul class="classes">
+  <li><i>01</i>Fee unbooked</li><li><i>02</i>FX variance</li><li><i>03</i>Refund unbooked</li><li><i>04</i>Refund cross-period</li>
+  <li><i>05</i>Chargeback unbooked</li><li><i>06</i>Sale unbooked</li><li><i>07</i>Duplicate posting</li><li><i>08</i>Payout in transit</li>
+  <li><i>09</i>Missing payout</li><li><i>10</i>Amount mismatch</li><li><i>11</i>Unknown bank credit</li><li><i>12</i>Payout integrity (reserve withheld)</li>
+</ul>
 {% endblock %}

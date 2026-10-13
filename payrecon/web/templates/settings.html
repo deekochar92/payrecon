@@ -1,7 +1,9 @@
 {% extends "base.html" %}
 {% block title %}payrecon · settings{% endblock %}
 {% block content %}
-<h1>Settings · {{ tenant.name }}</h1>
+<p class="eyebrow">Workspace</p>
+<h1>Settings</h1>
+<p class="lede">{{ tenant.name }}</p>
 {% if error %}<div class="error">{{ error }}</div>{% endif %}
 {% if saved %}<p class="ok">{{ notice or 'Saved.' }}</p>{% endif %}
 {% if invite_link %}<p class="card" style="word-break:break-all"><code>{{ invite_link }}</code></p>{% endif %}
@@ -32,7 +34,7 @@
     <div><label>Payout missing after (business days)</label><input name="missing_after_business_days" type="number" value="{{ cfg.missing_after_business_days }}"></div>
     <div><label>Tolerance</label><input name="tolerance" value="{{ cfg.tolerance }}"></div>
   </div>
-  <label style="display:flex;gap:8px;align-items:center;margin-top:12px"><input type="checkbox" name="csv_header_row" value="1" {% if cfg.csv_header_row %}checked{% endif %} style="min-width:0"> Import file has a header row (Exact's wizard reads line 1 as data: keep this off)</label>
+  <label class="check"><input type="checkbox" name="csv_header_row" value="1" {% if cfg.csv_header_row %}checked{% endif %}> Import file has a header row (Exact's wizard reads line 1 as data: keep this off)</label>
   <button type="submit">Save</button>
 </form>
 
@@ -41,7 +43,7 @@
 <table style="max-width:640px"><thead><tr><th>Email</th><th>Role</th><th></th></tr></thead><tbody>
 {% for m in members %}<tr><td>{{ m.email }}{% if m.pending %} <span class="muted">invited, expires {{ m.expires_at.strftime('%-d %b') }}</span>{% endif %}</td>
 <td>{% if m.id and user.role == 'owner' and m.id != user.id %}<form method="post" action="/settings/members/{{ m.id }}" style="margin:0;display:inline"><select name="role" onchange="this.form.submit()" style="min-width:0">{% for r in roles %}<option value="{{ r }}" {% if r == m.role %}selected{% endif %}>{{ r }}</option>{% endfor %}</select></form>{% else %}{{ m.role }}{% endif %}</td>
-<td>{% if m.id and user.role == 'owner' and m.id != user.id %}<form method="post" action="/settings/members/{{ m.id }}" style="margin:0"><button name="remove" value="1" class="secondary" style="margin:0;padding:3px 8px;font-size:12px">Remove</button></form>{% endif %}</td></tr>{% endfor %}
+<td>{% if m.id and user.role == 'owner' and m.id != user.id %}<form method="post" action="/settings/members/{{ m.id }}" style="margin:0"><button name="remove" value="1" class="secondary small">Remove</button></form>{% endif %}</td></tr>{% endfor %}
 </tbody></table>
 {% if user.role == 'owner' %}
 <form class="card" method="post" action="/settings/invite" style="max-width:640px">
@@ -54,7 +56,7 @@
 
 {% if user.role == 'owner' %}
 <form class="card" method="post" action="/settings/policy" style="max-width:640px">
-  <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="require_2fa" value="1" {% if policy.require_2fa %}checked{% endif %} style="min-width:0"> Require two-factor authentication for everyone in this workspace (members without it are asked to set it up at their next sign-in)</label>
+  <label class="check"><input type="checkbox" name="require_2fa" value="1" {% if policy.require_2fa %}checked{% endif %}> Require two-factor authentication for everyone in this workspace (members without it are asked to set it up at their next sign-in)</label>
   <button type="submit" class="secondary">Save</button>
 </form>
 {% endif %}
@@ -65,7 +67,7 @@
   <p>Connected as <b>{{ exact.user }}</b> since {{ exact.connected }}. The ledger for a period is read from the API at run time; no export needed.</p>
   <label for="division">Administration</label>
   <select id="division" name="division">{% for d in exact.divisions %}<option value="{{ d.code }}" {% if d.code == exact.division %}selected{% endif %}>{{ d.name }} ({{ d.code }}{% if d.currency %}, {{ d.currency }}{% endif %})</option>{% endfor %}</select>
-  <label style="display:flex;gap:8px;align-items:center;margin:8px 0"><input type="checkbox" name="process_on_book" value="1" {% if exact.process_on_book %}checked{% endif %} style="min-width:0"> Post booked entries as processed, not as open bookings (asks Exact for status 50; the booking notice says what Exact did)</label>
+  <label class="check"><input type="checkbox" name="process_on_book" value="1" {% if exact.process_on_book %}checked{% endif %}> Post booked entries as processed, not as open bookings (asks Exact for status 50; the booking notice says what Exact did)</label>
   <button type="submit">Use this administration</button>
   <button type="submit" name="refresh_accounts" value="1" class="secondary">Load chart of accounts</button>
   <button type="submit" name="remove" value="1" class="secondary">Disconnect</button>
@@ -82,8 +84,8 @@
 <h2>Schedule</h2>
 <p class="muted">Needs the Stripe connection below. The monthly draft pulls last month's report on the chosen day and waits for the bank statement and ledger. The daily check compares this month's Stripe data with last month's and raises alerts on the workspace page for a fee-rate jump, new disputes and reserves or adjustments.</p>
 <form class="card" method="post" action="/settings/schedule" style="max-width:560px">
-  <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="monthly_enabled" value="1" {% if schedule.monthly_enabled %}checked{% endif %} style="min-width:0"> Create last month's draft on day <input name="monthly_day" type="number" min="1" max="28" value="{{ schedule.monthly_day }}" style="min-width:0;width:70px"> of each month</label>
-  <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="daily_enabled" value="1" {% if schedule.daily_enabled %}checked{% endif %} style="min-width:0"> Check Stripe daily and raise alerts</label>
+  <label class="check"><input type="checkbox" name="monthly_enabled" value="1" {% if schedule.monthly_enabled %}checked{% endif %}> Create last month's draft on day <input name="monthly_day" type="number" min="1" max="28" value="{{ schedule.monthly_day }}"> of each month</label>
+  <label class="check"><input type="checkbox" name="daily_enabled" value="1" {% if schedule.daily_enabled %}checked{% endif %}> Check Stripe daily and raise alerts</label>
   {% if schedule.last_monthly_period or schedule.last_daily_date %}<p class="muted">Last draft: {{ schedule.last_monthly_period or 'never' }} · last daily check: {{ schedule.last_daily_date or 'never' }}</p>{% endif %}
   <button type="submit">Save schedule</button>
 </form>

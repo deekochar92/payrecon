@@ -1,14 +1,16 @@
 {% extends "base.html" %}
 {% block title %}payrecon · account{% endblock %}
 {% block content %}
-<h1>Account · {{ user.email }}</h1>
+<p class="eyebrow">Account</p>
+<h1>Account</h1>
+<p class="lede">{{ user.email }}</p>
 {% if required %}<div class="error">This workspace requires two-factor authentication. Set it up below to continue.</div>{% endif %}
 {% if error %}<div class="error">{{ error }}</div>{% endif %}
 {% if notice %}<p class="ok">{{ notice }}</p>{% endif %}
 
 <h2>Two-factor authentication</h2>
 {% if recovery %}
-<div class="card" style="background:var(--card);border-radius:12px;padding:16px 18px;max-width:560px">
+<div class="card" style="max-width:560px">
   <b>Recovery codes</b> <span class="muted">· each works once, when the phone is not at hand</span>
   <p style="font-family:ui-monospace,monospace;font-size:15px;line-height:1.8">{% for c in recovery %}{{ c }}<br>{% endfor %}</p>
 </div>

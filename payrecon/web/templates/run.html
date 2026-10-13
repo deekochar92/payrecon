@@ -2,10 +2,11 @@
 {% block title %}payrecon · {{ run.period }}{% endblock %}
 {% block content %}
 {% set base = "/demo/" ~ run.synthetic_seed if demo else "/runs/" ~ run.id %}
-<p class="muted">{% if demo %}Synthetic month, seed {{ run.synthetic_seed }} · {{ run.planted }} planted mistakes{% else %}Run {{ run.id }}{% if run.synthetic_seed is defined %} · synthetic month, seed {{ run.synthetic_seed }}{% endif %}{% if run.config %} · config {{ run.config }}{% endif %}{% endif %}</p>
+<p class="eyebrow">{% if demo %}Synthetic month, seed {{ run.synthetic_seed }} · {{ run.planted }} planted mistakes{% else %}Run {{ run.id }}{% if run.synthetic_seed is defined %} · synthetic month, seed {{ run.synthetic_seed }}{% endif %}{% if run.config %} · config {{ run.config }}{% endif %}{% endif %}</p>
+<details class="inputs" {% if demo %}open{% endif %}><summary class="muted" style="cursor:pointer;margin:6px 0 8px">{{ run.files | length }} input file(s)</summary>
 <table><thead><tr><th>File</th><th>Detected as</th><th>Evidence</th></tr></thead><tbody>
 {% for f in run.files %}<tr><td>{% if not demo and user is defined and user and user.role == 'owner' %}<a href="{{ base }}/inputs/{{ f.name }}" title="download the file as the engine read it">{{ f.name }}</a>{% else %}{{ f.name }}{% endif %}</td><td>{{ f.label }}</td><td class="muted">{{ f.evidence }}</td></tr>{% endfor %}
-</tbody></table>
+</tbody></table></details>
 {% if demo %}
 <p class="actions">
   <a href="{{ base }}/breaks.xlsx">Excel workbook</a>
@@ -28,21 +29,23 @@
   <a href="/">New run</a>
 </p>
 {% endif %}
+<section class="statement">
 {{ proof | safe }}
+</section>
 {% if not demo and context is defined %}
-{% if closed %}<p class="ok">Period {{ run.period }} closed by {{ closure.email }} on {{ closure.closed_at.strftime('%-d %b %Y') }}. Decisions are locked.{% if user.role == 'owner' %} <form method="post" action="{{ base }}/reopen" style="display:inline;margin:0"><button class="secondary" style="margin:0;padding:3px 8px;font-size:12px">Reopen</button></form>{% endif %}</p>
+{% if closed %}<p class="ok">Period {{ run.period }} closed by {{ closure.email }} on {{ closure.closed_at.strftime('%-d %b %Y') }}. Decisions are locked.{% if user.role == 'owner' %} <form method="post" action="{{ base }}/reopen" style="display:inline;margin:0"><button class="secondary small">Reopen</button></form>{% endif %}</p>
 {% elif closure %}<p class="muted">Period {{ run.period }} was closed with run <a href="/runs/{{ closure.run_id }}">{{ closure.run_id }}</a>; this run is a re-run for reference.</p>
 {% endif %}
 {% if recheck %}
 <h2>Proof against the ledger now</h2>
 <p class="muted">The same month, with the ledger read again from Exact Online just now. After booking the corrections every difference should be 0.00.</p>
-<table><thead><tr><th>PSP</th><th>Expected closing</th><th>Ledger closing</th><th>Difference</th></tr></thead><tbody>
+<table style="max-width:640px"><thead><tr><th>PSP</th><th class="num">Expected closing</th><th class="num">Ledger closing</th><th class="num">Difference</th></tr></thead><tbody>
 {% for p in recheck %}<tr><td>{{ psp_names.get(p.psp, p.psp) }}</td><td class="num">€{{ "{:,.2f}".format(p.expected_closing | float) }}</td><td class="num">€{{ "{:,.2f}".format(p.ledger_closing | float) }}</td><td class="num {{ 'ok' if p.difference == 0 else 'bad' }}">€{{ "{:,.2f}".format(p.difference | float) }}</td></tr>{% endfor %}
 </tbody></table>
 {% endif %}
 {% if context %}
 <h2>Last month <span class="muted">· run <a href="/runs/{{ previous.id }}">{{ previous.id }}</a> for {{ previous.period }}{% if context.ok %} · <span class="ok">ties in</span>{% endif %}</span></h2>
-{% if context.opening %}<table><thead><tr><th>PSP</th><th>Closing last month</th><th>Opening this month</th><th></th></tr></thead><tbody>
+{% if context.opening %}<table><thead><tr><th>PSP</th><th class="num">Closing last month</th><th class="num">Opening this month</th><th></th></tr></thead><tbody>
 {% for o in context.opening %}<tr><td>{{ psp_names.get(o.psp, o.psp) }}</td><td class="num">€{{ "{:,.2f}".format(o.previous_closing | float) }}</td><td class="num">€{{ "{:,.2f}".format(o.opening | float) }}</td><td class="{{ 'ok' if o.ok else 'bad' }}">{{ 'matches' if o.ok else 'differs by €' ~ "{:,.2f}".format(o.difference | float) ~ ': a posting between the two runs, or a different ledger export' }}</td></tr>{% endfor %}
 </tbody></table>{% endif %}
 {% if context.in_transit %}<p class="muted" style="margin-top:10px">Payouts open at the end of last month:</p><table><tbody>
@@ -93,9 +96,9 @@
 {% endif %}
 
 {% for g in groups %}
-<h3>{{ g.label }} <span class="muted">· {{ g.breaks | length }} · €{{ "{:,.2f}".format(g.total) }}</span></h3>
+<div class="group"><h3>{{ g.label }}</h3><span class="muted">{{ g.breaks | length }}</span><span class="total">€{{ "{:,.2f}".format(g.total) }}</span></div>
 <div class="wrap"><table>
-<thead><tr><th>PSP</th><th>Amount</th><th>What happened</th><th>Proposed entry</th><th>Status</th><th>Decision</th></tr></thead>
+<thead><tr><th>PSP</th><th class="num">Amount</th><th>What happened</th><th>Proposed entry</th><th>Status</th><th>Decision</th></tr></thead>
 <tbody>
 {% for b in g.breaks %}
 {% set d = decisions.get(b.id, {}) %}
@@ -103,8 +106,8 @@
 <tr id="b{{ loop.index }}-{{ g.cls }}" class="st-{{ st }}" data-break="{{ b.id }}" data-class="{{ b.class }}">
   <td>{{ b.psp | capitalize }}</td>
   <td class="num">€{{ "{:,.2f}".format(b.amount | float) }}</td>
-  <td>{{ b.explanation }}{% if ai and b.id in ai.hypotheses %}<div class="muted" style="margin-top:4px">🤖 {{ ai.hypotheses[b.id] }}</div>{% endif %}{% if context and context.carried %}{% for cb in context.carried if cb.id == b.id %} <span class="badge changed" title="last month: {{ cb.previous_status }}">also last month</span>{% endfor %}{% endif %}
-    <div class="comments">{% for c in d.get("comments", []) %}<div class="comment">💬 {{ c.text }} <span class="muted">{{ c.at[:16].replace("T", " ") }}</span></div>{% endfor %}</div>
+  <td>{{ b.explanation }}{% if ai and b.id in ai.hypotheses %}<div class="muted" style="margin-top:4px"><span class="tag">AI</span> {{ ai.hypotheses[b.id] }}</div>{% endif %}{% if context and context.carried %}{% for cb in context.carried if cb.id == b.id %} <span class="badge changed" title="last month: {{ cb.previous_status }}">also last month</span>{% endfor %}{% endif %}
+    <div class="comments">{% for c in d.get("comments", []) %}<div class="comment">{{ c.text }} <span class="muted">{{ c.at[:16].replace("T", " ") }}</span></div>{% endfor %}</div>
   </td>
   <td class="je">{% if b.entry %}{% for l in b.entry.lines %}{{ "Dr" if l.debit != "0.00" else "Cr" }} {{ l.account }} €{{ l.debit if l.debit != "0.00" else l.credit }}<br>{% endfor %}{% else %}—{% endif %}</td>
   <td><span class="badge {{ st }}">{{ st }}{% if st == "changed" %} → {{ labels.get(d.new_class, d.new_class) }}{% endif %}</span>{% if d.get("rule") %} <span class="muted" title="rule {{ d.rule }}">by rule</span>{% endif %}{% if bookings and b.id in bookings %}<br><span class="badge confirmed" title="{{ bookings[b.id].entry_id }}">booked{% if bookings[b.id].entry_number %} #{{ bookings[b.id].entry_number }}{% endif %}</span>{% endif %}</td>
@@ -149,7 +152,7 @@
       const badge = tr.querySelector(".badge");
       badge.className = "badge " + d.status;
       badge.textContent = d.status + (d.status === "changed" ? " → " + (labels[d.new_class] || d.new_class) : "");
-      tr.querySelector(".comments").innerHTML = (d.comments || []).map(c => '<div class="comment">💬 ' + c.text.replace(/</g, "&lt;") + ' <span class="muted">' + c.at + '</span></div>').join("");
+      tr.querySelector(".comments").innerHTML = (d.comments || []).map(c => '<div class="comment">' + c.text.replace(/</g, "&lt;") + ' <span class="muted">' + c.at + '</span></div>').join("");
       tr.querySelectorAll("button[name=action]").forEach(b => {
         const v = b.value;
         b.style.display = (v === "comment") || (d.status === "open" ? v !== "reopen" : v === "reopen") ? "" : "none";
