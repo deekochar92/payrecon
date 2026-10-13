@@ -31,7 +31,7 @@ from ..engine import reconcile
 from ..export import write_xlsx
 from ..load import load_files
 from ..models import BREAK_LABELS
-from ..report import ORDER, REPORT_CSS, render_html, render_proof, to_json, write_entries
+from ..report import ORDER, REPORT_CSS, render_html, render_proof, render_proof_data, to_json, write_entries
 from ..review import CLASS_CHOICES, apply_decision, summary
 from .. import periods as pe
 from .. import rules as rl
@@ -841,7 +841,7 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
         closable, undecided = pe.can_close(breaks, decs)
         llm_blob = store.get_blob(tenant_id, run_id, "llm.json")
         ai = json.loads(llm_blob) if llm_blob else None
-        return {"run": meta, "proof": store.get_blob(tenant_id, run_id, "proof.html").decode(), "groups": groups,
+        return {"run": meta, "proof": render_proof_data(json.loads(store.get_blob(tenant_id, run_id, "breaks.json"))), "groups": groups,
                 "decisions": decs, "summary": summary(breaks, decs), "classes": CLASS_CHOICES,
                 "labels": {c.value: BREAK_LABELS[c] for c in ORDER}, "bookings": booked, "bookable": len(bookable),
                 "exact_connected": store.connector(tenant_id, "exact") is not None,

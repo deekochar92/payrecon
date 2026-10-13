@@ -27,7 +27,7 @@ from ..engine import reconcile
 from ..load import load_files, load_folder
 from ..models import BREAK_LABELS
 from ..export import write_xlsx
-from ..report import ORDER, REPORT_CSS, render_proof, write_all, write_entries
+from ..report import ORDER, REPORT_CSS, render_proof, render_proof_data, write_all, write_entries
 from ..review import CLASS_CHOICES, decide, load_decisions, summary
 from ..synth import generate
 
@@ -89,7 +89,7 @@ def create_app(data_dir: str | Path = "payrecon_runs", configs_dir: str | Path =
             if bs:
                 groups.append({"cls": cls, "label": BREAK_LABELS[ORDER[order.index(cls)]], "breaks": bs,
                                "total": sum(Decimal(b["amount"]) for b in bs)})
-        return {"run": meta, "proof": (rd / "proof.html").read_text(), "groups": groups,
+        return {"run": meta, "proof": render_proof_data(json.loads((rd / "breaks.json").read_text())), "groups": groups,
                 "decisions": decisions, "summary": summary(breaks, decisions), "classes": CLASS_CHOICES,
                 "labels": {c.value: BREAK_LABELS[c] for c in ORDER}}
 

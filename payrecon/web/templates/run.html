@@ -3,7 +3,11 @@
 {% block content %}
 {% set base = "/demo/" ~ run.synthetic_seed if demo else "/runs/" ~ run.id %}
 <p class="eyebrow">{% if demo %}Synthetic month, seed {{ run.synthetic_seed }} · {{ run.planted }} planted mistakes{% else %}Run {{ run.id }}{% if run.synthetic_seed is defined %} · synthetic month, seed {{ run.synthetic_seed }}{% endif %}{% if run.config %} · config {{ run.config }}{% endif %}{% endif %}</p>
-<details class="inputs" {% if demo %}open{% endif %}><summary class="muted" style="cursor:pointer;margin:6px 0 8px">{{ run.files | length }} input file(s)</summary>
+<section class="statement">
+{{ proof | safe }}
+</section>
+<h2>Files</h2>
+<details class="inputs" {% if demo %}open{% endif %}><summary class="muted" style="margin:6px 0 8px">{{ run.files | length }} input file(s)</summary>
 <table><thead><tr><th>File</th><th>Detected as</th><th>Evidence</th></tr></thead><tbody>
 {% for f in run.files %}<tr><td>{% if not demo and user is defined and user and user.role == 'owner' %}<a href="{{ base }}/inputs/{{ f.name }}" title="download the file as the engine read it">{{ f.name }}</a>{% else %}{{ f.name }}{% endif %}</td><td>{{ f.label }}</td><td class="muted">{{ f.evidence }}</td></tr>{% endfor %}
 </tbody></table></details>
@@ -29,9 +33,7 @@
   <a href="/">New run</a>
 </p>
 {% endif %}
-<section class="statement">
-{{ proof | safe }}
-</section>
+
 {% if not demo and context is defined %}
 {% if closed %}<p class="ok">Period {{ run.period }} closed by {{ closure.email }} on {{ closure.closed_at.strftime('%-d %b %Y') }}. Decisions are locked.{% if user.role == 'owner' %} <form method="post" action="{{ base }}/reopen" style="display:inline;margin:0"><button class="secondary small">Reopen</button></form>{% endif %}</p>
 {% elif closure %}<p class="muted">Period {{ run.period }} was closed with run <a href="/runs/{{ closure.run_id }}">{{ closure.run_id }}</a>; this run is a re-run for reference.</p>
@@ -96,7 +98,7 @@
 {% endif %}
 
 {% for g in groups %}
-<div class="group"><h3>{{ g.label }}</h3><span class="muted">{{ g.breaks | length }}</span><span class="total">€{{ "{:,.2f}".format(g.total) }}</span></div>
+<div class="group"><h3>{{ g.label }}</h3><span class="n">{{ g.breaks | length }}</span><span class="total">€{{ "{:,.2f}".format(g.total) }}</span></div>
 <div class="wrap"><table>
 <thead><tr><th>PSP</th><th class="num">Amount</th><th>What happened</th><th>Proposed entry</th><th>Status</th><th>Decision</th></tr></thead>
 <tbody>

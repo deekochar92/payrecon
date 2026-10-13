@@ -1,7 +1,6 @@
 {% extends "base.html" %}
 {% block title %}payrecon · {{ tenant.name }}{% endblock %}
 {% block content %}
-<p class="eyebrow">Workspace</p>
 <h1>{{ tenant.name }}</h1>
 <p class="lede">Reconcile a month: drop the PSP settlement exports, the bank statement and the ledger export. Formats are detected from the file contents; names don't matter.{% if not stripe %} Connect Stripe under <a href="/settings">Settings</a> to pull its report instead of uploading it.{% endif %}</p>
 
@@ -70,7 +69,7 @@
 {% if runs %}
 <h2>Runs</h2>
 <div class="wrap"><table><thead><tr><th>Period</th><th>Run</th><th>Sources</th><th class="num">Breaks</th><th class="num">Unexplained</th></tr></thead><tbody>
-{% for r in runs %}<tr><td><a href="/runs/{{ r.id }}"><b>{{ r.period }}</b></a>{% if closed and r.id in closed %} <span class="badge confirmed">closed</span>{% endif %}{% if r.synthetic_seed is defined %} <span class="badge">synthetic</span>{% endif %}</td><td class="mono" style="font-size:12px"><a href="/runs/{{ r.id }}" class="muted">{{ r.id }}</a></td><td class="muted">{{ r.files | map(attribute='kind') | join(', ') }}</td><td class="num">{{ r.stats.breaks }}</td><td class="num {{ 'ok' if r.stats.unexplained == 0 else 'bad' }}">{{ r.stats.unexplained }}</td></tr>{% endfor %}
+{% for r in runs %}<tr><td><a href="/runs/{{ r.id }}"><b>{{ r.period }}</b></a>{% if closed and r.id in closed %} <span class="badge confirmed">closed</span>{% endif %}{% if r.synthetic_seed is defined %} <span class="badge">synthetic</span>{% endif %}</td><td class="mono muted" style="font-size:12px">{{ r.id }}</td><td class="muted">{{ r.files | map(attribute='kind') | join(', ') }}</td><td class="num">{{ r.stats.breaks }}</td><td class="num {{ 'ok' if r.stats.unexplained == 0 else 'bad' }}">{{ r.stats.unexplained }}</td></tr>{% endfor %}
 </tbody></table></div>
 {% else %}
 <h2>Accepted formats</h2>

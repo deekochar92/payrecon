@@ -1,7 +1,6 @@
 {% extends "base.html" %}
 {% block title %}payrecon · account{% endblock %}
 {% block content %}
-<p class="eyebrow">Account</p>
 <h1>Account</h1>
 <p class="lede">{{ user.email }}</p>
 {% if required %}<div class="error">This workspace requires two-factor authentication. Set it up below to continue.</div>{% endif %}

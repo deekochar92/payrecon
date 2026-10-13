@@ -5,6 +5,7 @@ import csv
 import html
 import json
 from collections import Counter
+from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
@@ -86,34 +87,33 @@ def write_entries(res: Result, path: Path, cfg: Config | None = None, decisions:
     return n
 
 
-REPORT_CSS = """:root{--bg:#f4f1ea;--surface:#fffdf8;--fg:#1b1a16;--muted:#6d685d;--line:#dcd7cb;--line2:#a9a396;--ok:#1d6b3a;--bad:#a9331f;--warn:#8a5a00;--accent:#2a4a7a;--serif:"Iowan Old Style","Palatino Linotype","Book Antiqua",Palatino,Georgia,"Times New Roman",serif;--sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace}
-@media (prefers-color-scheme:dark){:root{--bg:#171613;--surface:#1f1e1a;--fg:#ebe6da;--muted:#9b9587;--line:#2f2d27;--line2:#55524a;--ok:#75cf8f;--bad:#ff8b76;--warn:#e0b25a;--accent:#9cb9e8}}
+REPORT_CSS = """:root{--bg:#fff;--fg:#000;--muted:#6f6f6f;--rule:#000;--line:#e2e2e2;--ok:#0f7a3a;--bad:#d1261d;--warn:#b2640a;--accent:#1d3fe0;--sans:"Helvetica Neue",Helvetica,Arial,"Liberation Sans","Segoe UI",system-ui,sans-serif;--mono:"SF Mono","Cascadia Mono",Consolas,Menlo,"Liberation Mono","DejaVu Sans Mono",monospace}
+@media (prefers-color-scheme:dark){:root{--bg:#0e0e0e;--fg:#f1f1f1;--muted:#8d8d8d;--rule:#f1f1f1;--line:#2b2b2b;--ok:#4fcf7e;--bad:#ff6a5e;--warn:#e8a04a;--accent:#8ea0ff}}
 *{box-sizing:border-box}
-body{margin:0;font:14px/1.5 var(--sans);background:var(--bg);color:var(--fg);-webkit-font-smoothing:antialiased;font-variant-numeric:tabular-nums lining-nums}
-.sheet{max-width:1180px;margin:0 auto;padding:40px 24px 80px}
-h1,h2,h3{font-family:var(--serif);font-weight:500;letter-spacing:-.01em;margin:0}
-h1{font-size:30px;line-height:1.15;margin:0 0 6px} h2{font-size:21px;margin:40px 0 10px;padding-top:14px;border-top:1px solid var(--line2)} h3{font-size:17px;margin:30px 0 8px}
-a{color:var(--accent);text-decoration:none} a:hover{text-decoration:underline;text-underline-offset:2px}
+body{margin:0;font:14px/1.5 var(--sans);background:var(--bg);color:var(--fg);-webkit-font-smoothing:antialiased}
+.sheet{max-width:1180px;margin:0 auto;padding:36px 24px 80px}
+h1,h2,h3{font-weight:700;letter-spacing:-.02em;margin:0}
+h1{font-size:44px;line-height:1;margin:0 0 10px} h2{font-size:20px;line-height:1.2;margin:48px 0 14px;padding-top:12px;border-top:1px solid var(--rule)} h3{font-size:15px;margin:36px 0 10px}
+a{color:var(--fg);text-decoration:underline;text-underline-offset:3px;text-decoration-thickness:1px} a:hover{color:var(--accent)}
 .muted{color:var(--muted);font-weight:400}
-.eyebrow{font:500 11px/1.4 var(--sans);letter-spacing:.12em;text-transform:uppercase;color:var(--muted);margin:0 0 10px}
-.statement-head{display:flex;justify-content:space-between;align-items:flex-start;gap:24px;flex-wrap:wrap;margin-top:8px}
-.seal{flex:none;display:inline-flex;flex-direction:column;align-items:center;justify-content:center;width:116px;height:116px;border-radius:50%;border:2px solid var(--ok);box-shadow:inset 0 0 0 3px var(--bg),inset 0 0 0 4px var(--ok);color:var(--ok);font:500 15px/1.1 var(--serif);text-align:center;letter-spacing:.1em;text-transform:uppercase;transform:rotate(-8deg);margin:4px 8px 0 0}
-.seal small{display:block;font:11px/1.25 var(--sans);letter-spacing:.02em;text-transform:none;margin-top:5px;max-width:86px}
-.seal.open{border-color:var(--bad);color:var(--bad);box-shadow:inset 0 0 0 3px var(--bg),inset 0 0 0 4px var(--bad)}
-.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(108px,1fr));margin:22px 0 8px;border-top:1px solid var(--line2);border-bottom:1px solid var(--line)}
-.kpi{padding:14px 14px 12px;border-left:1px solid var(--line);font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
-.kpi:first-child{border-left:0;padding-left:0}
-.kpi b{display:block;font:500 26px/1.1 var(--serif);letter-spacing:0;color:var(--fg);margin-bottom:6px;text-transform:none}
+.eyebrow{font-size:13px;color:var(--muted);margin:0 0 10px}
+.num,.je,.mono,.kpi b,table.proof td:not(:first-child),table.proof th:not(:first-child){font-family:var(--mono);font-variant-numeric:tabular-nums}
+.statement-head{display:grid;grid-template-columns:1fr auto;gap:24px 48px;align-items:end;margin:4px 0 0}
+.statement-head .verdict{text-align:right} .verdict b{display:block;font:500 40px/1 var(--mono);letter-spacing:-.02em} .verdict span{display:block;font-size:12px;color:var(--muted);margin-top:6px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:0 18px;margin:26px 0 0;padding:14px 0 0;border-top:1px solid var(--rule)}
+.kpi{font-size:12px;color:var(--muted);padding-bottom:12px} .kpi b{display:block;font-size:22px;font-weight:500;line-height:1.1;color:var(--fg);margin-bottom:4px}
 table{border-collapse:collapse;width:100%;font-size:13px}
-th,td{border-bottom:1px solid var(--line);padding:8px 10px;text-align:left;vertical-align:top}
-th{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);font-weight:500;border-bottom:1px solid var(--line2);padding-bottom:6px}
+th,td{border-bottom:1px solid var(--line);padding:7px 10px;text-align:left;vertical-align:top}
+th{font-size:12px;color:var(--muted);font-weight:400;border-bottom:1px solid var(--rule);padding-bottom:6px}
 td:first-child,th:first-child{padding-left:0} td:last-child,th:last-child{padding-right:0}
 .num{white-space:nowrap;text-align:right} th.num{text-align:right}
-table.proof td:not(:first-child),table.proof th:not(:first-child){text-align:right;white-space:nowrap}
-table.proof td{padding-top:11px;padding-bottom:11px}
-.je{white-space:nowrap;font-family:var(--mono);font-size:12px}
+table.proof{max-width:860px} table.proof th:not(:first-child),table.proof td:not(:first-child){text-align:right;white-space:nowrap;width:150px}
+table.proof td{padding-top:6px;padding-bottom:6px;border-bottom:0} table.proof tr.sum td{border-top:1px solid var(--rule);padding-top:8px;font-weight:700}
+table.proof tr.final td{border-top:1px solid var(--rule);border-bottom:3px double var(--rule);padding:8px 10px;font-weight:700} table.proof tr.final td:first-child{padding-left:0}
+table.proof tr.memo td{color:var(--muted);padding-top:12px} table.proof td.label{color:var(--fg)} table.proof .sign{display:inline-block;width:14px;color:var(--muted)}
+.je{white-space:nowrap;font-size:12px}
 .ok{color:var(--ok);font-weight:600} .bad{color:var(--bad);font-weight:600} .wrap{overflow-x:auto}
-.notice{background:var(--surface);border:1px solid var(--line);border-left:3px solid var(--line2);padding:12px 16px;margin:16px 0}
+.notice{border:1px solid var(--rule);padding:12px 16px;margin:18px 0;max-width:860px}
 """
 
 
@@ -128,34 +128,76 @@ def render_body(res: Result) -> str:
 
 
 def render_proof(res: Result) -> str:
-    """Title, KPIs and the clearing-account proof table."""
+    """Title, figures and the clearing-account proof, from a Result."""
+    return render_proof_data(to_json(res))
+
+
+PROOF_LINES = [("opening", "Opening balance", ""), ("sales", "Sales settled", "+"), ("refunds", "Refunds", "−"),
+               ("chargebacks", "Chargebacks", "−"), ("fees", "Fees", "−"), ("other", "Other PSP movements", "±"),
+               ("payouts_arrived", "Payouts arrived at the bank", "−")]
+
+
+def render_proof_data(doc: dict) -> str:
+    """The proof as an accountant's roll-forward: one column per PSP plus a total, opening to closing, a single rule
+    over the totals and a double rule under the unexplained line. Takes the breaks.json layout (`to_json`), so a stored
+    run renders the same statement as a fresh one."""
     e = html.escape
-    counts = Counter(b.cls for b in res.breaks)
-    action = [b for b in res.breaks if b.cls != BreakClass.IN_TRANSIT]
-    proof_rows = "".join(
-        f"<tr><td>{e(PSP_NAMES.get(p.psp, p.psp))}</td><td>{eur(p.opening)}</td><td>{eur(p.sales)}</td>"
-        f"<td>{eur(p.refunds)}</td><td>{eur(p.chargebacks)}</td><td>{eur(p.fees)}</td>"
-        f"<td>{eur(p.payouts_arrived)}</td><td><b>{eur(p.expected_closing)}</b></td>"
-        f"<td><b>{eur(p.ledger_closing)}</b></td><td>{eur(p.difference)}</td><td>{eur(p.explained)}</td>"
-        f"<td class='{'ok' if p.unexplained == 0 else 'bad'}'>{eur(p.unexplained)}</td></tr>"
-        for p in res.proofs)
-    s = res.stats
+    D = lambda x: Decimal(str(x))  # noqa: E731
+    proofs = doc.get("proofs") or []
+    pstart, pend = (date.fromisoformat(doc["period"][0]), date.fromisoformat(doc["period"][1]))
+    as_of = date.fromisoformat(doc["as_of"])
+    s = doc["stats"]
+    counts = Counter(b["class"] for b in doc.get("breaks", []))
+    action = sum(v for k, v in counts.items() if k != BreakClass.IN_TRANSIT.value)
     notice = ""
     if not s["settlement_lines_in_period"] and not s["payouts_in_period"] and s.get("ledger_postings_in_period"):
         notice = ("<div class=\"notice\"><b>Ledger only.</b> No PSP report and no bank statement were given for this month, so "
                   "nothing can confirm what the ledger says. Every posting on the clearing accounts is listed below as a break "
                   "with no PSP counterpart, and no entry is proposed. These are not errors in the ledger: add the Stripe, Mollie "
                   "or Adyen report (and the bank statement) and run the month again to reconcile.</div>")
-    seal = ""
-    if res.proofs and not notice:
-        open_amount = sum((p.unexplained for p in res.proofs), Decimal("0"))
-        if open_amount == 0:
-            seal = '<div class="seal" title="Every difference between the ledger and the PSP data is explained">Tied out<small>to the cent</small></div>'
+    verdict = ""
+    if proofs:
+        open_amount = sum((D(p["unexplained"]) for p in proofs), Decimal("0"))
+        if notice:
+            verdict = f'<div class="verdict"><b>{eur(open_amount)}</b><span>unconfirmed: ledger only</span></div>'
+        elif open_amount == 0:
+            verdict = '<div class="verdict"><b class="ok">0.00</b><span>unexplained · every difference is accounted for</span></div>'
         else:
-            seal = f'<div class="seal open" title="Part of the difference is not explained yet">Open<small>{eur(open_amount)} unexplained</small></div>'
-    return f"""<header class="statement-head"><div><p class="eyebrow">Statement of PSP clearing accounts</p>
-<h1>Payout reconciliation · {res.period_start:%-d %b} – {res.period_end:%-d %b %Y}</h1>
-<div class="muted">Data as of {res.as_of:%-d %b %Y} · generated by payrecon M0</div></div>{seal}</header>
+            verdict = f'<div class="verdict"><b class="bad">{eur(open_amount)}</b><span>unexplained · still to find</span></div>'
+    cols = [PSP_NAMES.get(p["psp"], p["psp"]) for p in proofs]
+    total = len(proofs) > 1
+
+    def row(key, label, sign, cls=""):
+        vals = [D(p[key]) for p in proofs]
+        if key == "other" and all(v == 0 for v in vals):
+            return ""
+        cells = "".join(f"<td>{eur(v)}</td>" for v in vals)
+        if total:
+            cells += f"<td>{eur(sum(vals, Decimal('0')))}</td>"
+        return f"<tr class='{cls}'><td class='label'><span class='sign'>{sign}</span>{e(label)}</td>{cells}</tr>"
+
+    def unexplained_row():
+        vals = [D(p["unexplained"]) for p in proofs]
+        cells = "".join(f"<td class='{'ok' if v == 0 else 'bad'}'>{eur(v)}</td>" for v in vals)
+        if total:
+            t = sum(vals, Decimal("0"))
+            cells += f"<td class='{'ok' if t == 0 else 'bad'}'>{eur(t)}</td>"
+        return f"<tr class='final'><td class='label'><span class='sign'></span>Unexplained</td>{cells}</tr>"
+
+    body = "".join(row(k, l, sg) for k, l, sg in PROOF_LINES)
+    body += row("expected_closing", "Expected closing", "=", "sum")
+    body += row("ledger_closing", "Closing per the ledger", "")
+    body += row("difference", "Difference", "", "sum")
+    body += row("explained", "Explained by the breaks below", "−")
+    body += unexplained_row()
+    if any(D(p.get("in_transit", 0)) for p in proofs):
+        body += row("in_transit", "Memo: payouts in transit at period end", "")
+    head = "<th></th>" + "".join(f"<th>{e(c)}</th>" for c in cols) + ("<th>Total</th>" if total else "")
+    table = (f'<div class="wrap"><table class="proof"><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>'
+             if proofs else '<p class="muted">No clearing account in this run.</p>')
+    return f"""<header class="statement-head"><div><p class="eyebrow">Payout reconciliation · data as of {as_of:%-d %B %Y} · generated by payrecon M0</p>
+<h1>{pstart:%B %Y}</h1>
+<div class="muted">Clearing accounts of {", ".join(e(c) for c in cols) or "the PSPs"} · {pstart:%-d %b} to {pend:%-d %b %Y}</div></div>{verdict}</header>
 {notice}
 <div class="kpis">
 <div class="kpi"><b>{s['settlement_lines_in_period']:,}</b>settlement lines</div>
@@ -163,13 +205,13 @@ def render_proof(res: Result) -> str:
 <div class="kpi"><b>{s.get('bank_lines_in_period', 0):,}</b>bank lines</div>
 <div class="kpi"><b>{s.get('ledger_postings_in_period', 0):,}</b>ledger postings</div>
 <div class="kpi"><b>{s['matches']:,}</b>matches</div>
-<div class="kpi"><b>{len(action)}</b>breaks to review</div>
-<div class="kpi"><b>{counts.get(BreakClass.IN_TRANSIT, 0)}</b>in transit</div>
-<div class="kpi"><b>{counts.get(BreakClass.UNEXPLAINED, 0)}</b>unexplained</div>
+<div class="kpi"><b>{action}</b>breaks to review</div>
+<div class="kpi"><b>{counts.get(BreakClass.IN_TRANSIT.value, 0)}</b>in transit</div>
+<div class="kpi"><b>{counts.get(BreakClass.UNEXPLAINED.value, 0)}</b>unexplained</div>
 </div>
 <h2>Clearing-account proof</h2>
-<p class="muted">Expected closing = opening + sales + refunds + chargebacks + fees + payouts arrived. The difference to the ledger must be fully explained by the breaks below.</p>
-<div class="wrap"><table class="proof"><thead><tr><th>PSP</th><th>Opening</th><th>Sales</th><th>Refunds</th><th>Chargebacks</th><th>Fees</th><th>Payouts arrived</th><th>Expected closing</th><th>Ledger closing</th><th>Difference</th><th>Explained</th><th>Unexplained</th></tr></thead><tbody>{proof_rows}</tbody></table></div>
+<p class="muted" style="max-width:860px">Opening balance plus what the PSP settled, less refunds, chargebacks, fees and the payouts that reached the bank, gives the expected closing balance. The difference to the ledger's closing balance must be fully explained by the breaks below.</p>
+{table}
 """
 
 

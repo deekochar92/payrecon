@@ -1,7 +1,6 @@
 {% extends "base.html" %}
 {% block title %}payrecon · audit log{% endblock %}
 {% block content %}
-<p class="eyebrow">Workspace</p>
 <h1>Audit log</h1>
 <p class="muted">Who did what in this workspace, newest first. Entries are written by the server and cannot be edited.</p>
 {% if scheduler %}<p class="muted">Scheduler: last pass {{ scheduler.last_tick }}{% if scheduler.error %}, <span class="bad">failed: {{ scheduler.error }}</span>{% else %}, {{ scheduler.drafts }} draft(s), {{ scheduler.checks }} check(s), {{ scheduler.errors }} error(s), {{ scheduler.emails }} email(s){% endif %}.</p>{% endif %}
