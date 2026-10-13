@@ -102,6 +102,13 @@
   <button type="submit" class="secondary">Create today's test payments</button>
 </form>
 {% endif %}
+<h2>Mollie connection</h2>
+<p class="muted">Mollie's settlements exist in live mode only, so this takes the <b>live API key</b> of the website profile (Dashboard > Developers > API keys, <code>live_…</code>). payrecon reads the settlements paid out in the period with their payments, refunds and chargebacks, nothing else. The key is stored encrypted under your company's key.</p>
+<form class="card" method="post" action="/settings/mollie" style="max-width:560px">
+  {% if mollie %}<p>Connected: live mode{% if mollie.latest_settlement %}, newest settlement {{ mollie.latest_settlement.reference }} paid out {{ (mollie.latest_settlement.settled_at or '')[:10] }}{% else %}, no settlements yet{% endif %}. <button name="remove" value="1" class="secondary">Remove</button></p>{% endif %}
+  <label for="mollie_key">{{ 'Replace the key' if mollie else 'Live API key' }}</label><input id="mollie_key" name="mollie_key" placeholder="live_…" autocomplete="off">
+  <button type="submit">{{ 'Replace' if mollie else 'Connect' }}</button>
+</form>
 <h2>Adyen connection</h2>
 <p class="muted">Adyen writes one settlement details report per payout batch. Create a <b>report download user</b> in the Customer Area (Developers > API credentials > Create a user of type "Report user", role Merchant Report Download); its name looks like <code>report@Company.YourCompany</code>. payrecon downloads every batch of the period at run time, starting from the first batch number you give. The password is stored encrypted under your company's key.</p>
 <form class="card" method="post" action="/settings/adyen" style="max-width:640px">

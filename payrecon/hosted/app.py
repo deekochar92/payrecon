@@ -858,6 +858,7 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
         items = ob.steps({"config_saved": tenant.config_json not in ("", "{}"),
                           "stripe": store.connector(user.tenant_id, "stripe") is not None,
                           "adyen": store.connector(user.tenant_id, "adyen") is not None,
+                          "mollie": store.connector(user.tenant_id, "mollie") is not None,
                           "exact": store.connector(user.tenant_id, "exact") is not None, "exact_available": ex.configured(),
                           "synthetic_runs": sum(1 for r in all_runs if "synthetic_seed" in r),
                           "real_runs": sum(1 for r in all_runs if "synthetic_seed" not in r and not r.get("draft")),
@@ -876,6 +877,7 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
                     alerts=store.alerts(user.tenant_id), tenant=store.tenant(user.tenant_id), closed=store.closures(user.tenant_id),
                     stripe=store.connector(user.tenant_id, "stripe") is not None,
                     adyen=store.connector(user.tenant_id, "adyen") is not None,
+                    mollie=store.connector(user.tenant_id, "mollie") is not None,
                     exact=store.connector(user.tenant_id, "exact") is not None, **ctx)
 
     # ---- operations (LEA-76)
@@ -1138,6 +1140,7 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
                 raise RunFailed(f"Stripe report failed: {e}")
         for flag, label, fn, action in (("exact_fetch", "Exact Online ledger", exact_ledger, "exact_ledger"),
                                         ("adyen_fetch", "Adyen report", adyen_report, "adyen_report"),
+                                        ("mollie_fetch", "Mollie settlements", mollie_report, "mollie_report"),
                                         ("exact_bank_fetch", "Exact Online bank entries", exact_bank, "exact_bank")):
             if want.get(flag):
                 try:
@@ -1210,7 +1213,7 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
     @app.post("/runs")
     async def create_run(request: Request, period: str = Form(...), as_of: str = Form(...),
                          files: list[UploadFile] = File(default=[]), stripe_fetch: str = Form(""), exact_fetch: str = Form(""),
-                         exact_bank_fetch: str = Form(""), adyen_fetch: str = Form("")):
+                         exact_bank_fetch: str = Form(""), adyen_fetch: str = Form(""), mollie_fetch: str = Form("")):
         u = current_user(request)
         if not re.fullmatch(r"\d{4}-\d{2}", period):
             return dashboard(request, u, error="Period must be YYYY-MM.")
@@ -1218,11 +1221,12 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
             saved = await read_uploads(files)
         except RunFailed as e:
             return dashboard(request, u, error=str(e))
-        if not saved and not (stripe_fetch or exact_fetch or exact_bank_fetch or adyen_fetch):
+        if not saved and not (stripe_fetch or exact_fetch or exact_bank_fetch or adyen_fetch or mollie_fetch):
             return dashboard(request, u, error="Choose at least one file.")
         return start_job(request, u, "run", {"period": period, "as_of": as_of, "files": jq.pack_files(saved),
                                              "stripe_fetch": bool(stripe_fetch), "exact_fetch": bool(exact_fetch),
-                                             "exact_bank_fetch": bool(exact_bank_fetch), "adyen_fetch": bool(adyen_fetch)})
+                                             "exact_bank_fetch": bool(exact_bank_fetch), "adyen_fetch": bool(adyen_fetch),
+                                             "mollie_fetch": bool(mollie_fetch)})
 
     @app.get("/jobs/{job_id}", response_class=HTMLResponse)
     def job_page(request: Request, job_id: int):
@@ -1468,6 +1472,7 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
         return page(request, "settings.html", cfg=cfg, account_keys=ACCOUNT_KEYS, tenant=store.tenant(u.tenant_id),
                     stripe=store.connector(u.tenant_id, "stripe"), schedule=store.schedule(u.tenant_id),
                     adyen=(store.connector(u.tenant_id, "adyen") or (None, None))[1],
+                    mollie=(store.connector(u.tenant_id, "mollie") or (None, None))[1],
                     exact=exact_conn[1] if exact_conn else None, exact_configured=ex.configured(),
                     members=store.members(u.tenant_id), mail=mailer.configured, roles=auth.ROLES,
                     policy=store.policy(u.tenant_id), **ctx)
@@ -1589,7 +1594,32 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
         if new_settings != settings:
             store.set_connector(tenant_id, None, "adyen", conn[0], new_settings, audit=False)
         return (f"adyen_{period}.csv", data)
-    store.psp_fetchers = {"adyen": adyen_report}
+    # ---- Mollie (LEA-59)
+    from . import mollie as mo
+
+    @app.post("/settings/mollie")
+    def settings_mollie(request: Request, mollie_key: str = Form(""), remove: str = Form("")):
+        u = owner(request)
+        key = mollie_key.strip()
+        if remove:
+            store.set_connector(u.tenant_id, u.id, "mollie", None, {})
+            return settings_page(request, u, saved=True)
+        if not re.fullmatch(r"(live|test|access)_[A-Za-z0-9]+", key):
+            return settings_page(request, u, error="That is not a Mollie API key.")
+        try:
+            info = mo.check_key(key)
+        except Exception as e:  # noqa: BLE001
+            return settings_page(request, u, error=f"Mollie refused the key: {e}")
+        store.set_connector(u.tenant_id, u.id, "mollie", key, info)
+        return settings_page(request, u, saved=True)
+
+    def mollie_report(tenant_id: int, period: str) -> tuple[str, bytes]:
+        conn = store.connector(tenant_id, "mollie")
+        if not conn:
+            raise mo.MollieError("Mollie is not connected (Settings).")
+        start, end = _period(period)
+        return (f"mollie_{period}.json", mo.fetch_period(conn[0], start, end, period))
+    store.psp_fetchers = {"adyen": adyen_report, "mollie": mollie_report}
 
     # ---- Exact Online (roadmap 6.3)
     from . import exact as ex

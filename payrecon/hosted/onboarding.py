@@ -9,7 +9,7 @@ from __future__ import annotations
 
 def steps(state: dict) -> list[dict]:
     """state: config_saved, stripe, adyen, exact, exact_available, synthetic_runs, real_runs, members, pending_invites."""
-    psp = state.get("stripe") or state.get("adyen")
+    psp = state.get("stripe") or state.get("adyen") or state.get("mollie")
     out = [
         {"key": "accounts", "done": bool(state.get("config_saved")), "href": "/settings",
          "title": "Check the chart of accounts",
