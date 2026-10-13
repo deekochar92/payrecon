@@ -37,6 +37,10 @@ services:
       # it also turns on the redirect from the onrender.com name; PAYRECON_DEMO_URL then becomes https://tieout.eu.
       - key: PAYRECON_PUBLIC_URL
         value: https://app.tieout.eu
+      # 1 sends pages asked for on the onrender.com name to PAYRECON_PUBLIC_URL; off while a network the owner
+      # works from blocks app.tieout.eu, so both names serve the app.
+      - key: PAYRECON_CANONICAL_REDIRECT
+        value: "0"
       - key: PAYRECON_DEMO_URL
         sync: false
 databases:

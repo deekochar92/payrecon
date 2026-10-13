@@ -795,11 +795,13 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
     @app.middleware("http")
     async def same_origin_posts(request: Request, call_next):
         """CSRF: a state-changing request must come from this site (SameSite=Lax cookie plus an Origin check).
-        Also the response headers a hosting proxy does not add for us, and the canonical host (LEA-78): once
-        PAYRECON_PUBLIC_URL names the custom domain, a page asked for on the host's own *.onrender.com name is
-        sent there, except the health check, which Render calls on the internal name."""
+        Also the response headers a hosting proxy does not add for us, and the canonical host (LEA-78): with
+        PAYRECON_CANONICAL_REDIRECT=1 a page asked for on the host's own *.onrender.com name is sent to
+        PAYRECON_PUBLIC_URL, except the health check, which Render calls on the internal name. Off by default:
+        both names serve the app (the owner's office network blocks the custom domain, 2026-10-13)."""
         canonical = os.environ.get("PAYRECON_PUBLIC_URL", "").rstrip("/")
-        if canonical and request.method in ("GET", "HEAD") and request.url.path != "/health":
+        if canonical and os.environ.get("PAYRECON_CANONICAL_REDIRECT") == "1" and request.method in ("GET", "HEAD") \
+                and request.url.path != "/health":
             host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(":")[0].lower()
             if host.endswith(".onrender.com") and host != (urlsplit(canonical).hostname or "").lower():
                 return RedirectResponse(f"{canonical}{request.url.path}" + (f"?{request.url.query}" if request.url.query else ""),

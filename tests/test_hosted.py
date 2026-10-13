@@ -166,6 +166,8 @@ def test_render_hostname_redirects_to_the_custom_domain(app, monkeypatch):
     a = client_for(app, "Acme BV", "a@acme.test")
     assert a.get("/settings", headers={"host": "payrecon-ot7p.onrender.com"}).status_code == 200   # no domain yet
     monkeypatch.setenv("PAYRECON_PUBLIC_URL", "https://app.example.com/")
+    assert a.get("/settings", headers={"host": "payrecon-ot7p.onrender.com"}).status_code == 200   # redirect is opt-in
+    monkeypatch.setenv("PAYRECON_CANONICAL_REDIRECT", "1")
     r = a.get("/settings?x=1", headers={"host": "payrecon-ot7p.onrender.com"}, follow_redirects=False)
     assert r.status_code == 301 and r.headers["location"] == "https://app.example.com/settings?x=1"
     r = a.get("/runs", headers={"host": "10.0.0.5:10000", "x-forwarded-host": "payrecon-ot7p.onrender.com"}, follow_redirects=False)
