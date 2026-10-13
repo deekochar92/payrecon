@@ -36,7 +36,7 @@ services:
       # the demo. PAYRECON_PUBLIC_URL switches to https://app.tieout.eu only once that name serves this service, because
       # it also turns on the redirect from the onrender.com name; PAYRECON_DEMO_URL then becomes https://tieout.eu.
       - key: PAYRECON_PUBLIC_URL
-        value: https://payrecon-ot7p.onrender.com
+        value: https://app.tieout.eu
       - key: PAYRECON_DEMO_URL
         sync: false
 databases:
