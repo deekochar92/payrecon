@@ -153,3 +153,25 @@ def test_sample_tenant_config_matches_exact_chart():
     assert used - to_create <= set(chart), used - to_create - set(chart)
     assert not (to_create & set(chart))
     assert cfg.reference_pattern and cfg.memorial_journal == "90"
+
+
+def test_adyen_test_account_batch_1():
+    """The first real file from the owner's Adyen test account (2026-10-15, LEA-60): four Settled card payments
+    (one in GBP, settled in EUR at Adyen's rate) and a Balancetransfer to batch 2 instead of a MerchantPayout, so
+    the batch nets to zero and nothing is paid out. The figures here are what the hosted run showed for October."""
+    from decimal import Decimal
+    from payrecon.models import LineType
+    from payrecon.parsers import parse_adyen
+    lines, payouts = parse_adyen("tests/fixtures/adyen_test_account_batch_1.csv")
+    assert payouts == []                                         # no MerchantPayout in this batch
+    charges = [l for l in lines if l.type == LineType.CHARGE]
+    assert len(charges) == 4 and all(l.currency == "EUR" and l.payout_id == "adyen-batch-1" for l in charges)
+    assert sum(l.gross for l in charges) == Decimal("112.59")
+    assert sum(l.fee for l in charges) == Decimal("1.74")
+    assert sum(l.net for l in charges) == Decimal("110.85")
+    gbp = next(l for l in charges if l.merchant_reference == "ORD-2004")
+    assert (gbp.gross, gbp.fee, gbp.net) == (Decimal("35.09"), Decimal("0.54"), Decimal("34.55"))
+    assert (gbp.original_amount, gbp.original_currency) == (Decimal("30.00"), "GBP")
+    bt = [l for l in lines if l.type == LineType.BALANCE_TRANSFER]
+    assert len(bt) == 1 and bt[0].net == Decimal("-110.85") and bt[0].psp_reference == "Balancetransfer to batch 2"
+    assert sum(l.net for l in lines) == Decimal("0.00")         # the batch nets to zero

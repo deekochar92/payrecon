@@ -1,0 +1,6 @@
+Company Account,Merchant Account,Psp Reference,Merchant Reference,Payment Method,Creation Date,TimeZone,Type,Modification Reference,Gross Currency,Gross Debit (GC),Gross Credit (GC),Exchange Rate,Net Currency,Net Debit (NC),Net Credit (NC),Commission (NC),Markup (NC),Scheme Fees (NC),Interchange (NC),Payment Method Variant,Modification Merchant Reference,Batch Number,Reserved4,Reserved5,Reserved6,Reserved7,Reserved8,Reserved9,Reserved10
+Tieout623,Tieout623ECOM,VRHQMPVH2KDZG4V5,ORD-2004,visa,2026-10-14 00:26:31,CEST,Settled,WLXZXS2W763KPPT5,GBP,,30.00,1.169666666666667,EUR,,34.55,,0.21,0.07,0.26,visa,,1,,,,,,,
+Tieout623,Tieout623ECOM,XQVM7GDMRJ4H58V5,ORD-2003,visa,2026-10-14 00:28:27,CEST,Settled,R89JQPXLSGT4VDV5,EUR,,12.50,1.000000000000000,EUR,,12.31,,0.08,0.02,0.09,visa,,1,,,,,,,
+Tieout623,Tieout623ECOM,J7QG65QCCW5FKQV5,ORD-2001,visa,2026-10-14 00:28:39,CEST,Settled,XWP62V2W763KPPT5,EUR,,25.00,1.000000000000000,EUR,,24.61,,0.15,0.05,0.19,visa,,1,,,,,,,
+Tieout623,Tieout623ECOM,PDL5984KXNTZJMV5,ORD-2002,visa,2026-10-14 00:28:51,CEST,Settled,MWK3RZKD93N54FV5,EUR,,40.00,1.000000000000000,EUR,,39.38,,0.24,0.08,0.30,visa,,1,,,,,,,
+Tieout623,Tieout623ECOM,,,,2026-10-15 00:16:19,CEST,Balancetransfer,Balancetransfer,,,,,EUR,110.85,,,,,,,Balancetransfer to batch 2,1,,,,,,,
