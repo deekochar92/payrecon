@@ -45,11 +45,30 @@ def download(env: str, merchant_account: str, batch: int, username: str, passwor
     except urllib.error.HTTPError as e:
         if e.code == 404:
             return None
-        if e.code in (401, 403):
-            raise AdyenError("Adyen refused the report user (check user name, password and the Merchant Report Download role)") from None
-        raise AdyenError(f"Adyen report download failed: HTTP {e.code}") from None
+        if e.code == 401:
+            raise AdyenError("Adyen did not accept the user name and password (HTTP 401). The user name is the full "
+                             "report_…@Company.… name; the password is the Basic auth password generated on that credential's "
+                             "page in the Customer Area (Developers > API credentials > the report user > Basic auth), not your "
+                             "Customer Area login" + _said(e)) from None
+        if e.code == 403:
+            raise AdyenError(f"Adyen accepted the login but will not hand out this report (HTTP 403): the user needs the "
+                             f"Merchant Report Download role and access to merchant account {merchant_account} (the credential's "
+                             f"accounts), and the settlement details report has to be generated for that account "
+                             f"(Customer Area > Reports)" + _said(e)) from None
+        raise AdyenError(f"Adyen report download failed: HTTP {e.code}{_said(e)}") from None
     except urllib.error.URLError as e:
         raise AdyenError(f"cannot reach Adyen: {e.reason}") from None
+
+
+def _said(e: urllib.error.HTTPError) -> str:
+    """Adyen's own words, when the error body is short plain text (an HTML page says nothing useful)."""
+    try:
+        body = e.read(600).decode("utf-8", "replace").strip()
+    except Exception:
+        return ""
+    if not body or body.lstrip().startswith("<"):
+        return ""
+    return f"; Adyen said: {body[:300]}"
 
 
 def batch_dates(data: bytes) -> tuple[date, date] | None:

@@ -1574,7 +1574,7 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
             return settings_page(request, u, saved=True)
         if environment not in ad.HOSTS or not merchant_account.strip() or not username.strip() or not password:
             return settings_page(request, u, error="Adyen needs the environment, merchant account, report user and password.")
-        creds = {"username": username.strip(), "password": password}
+        creds = {"username": username.strip(), "password": password.strip()}   # a pasted password often carries a newline
         settings = {"environment": environment, "merchant_account": merchant_account.strip(), "first_batch": max(1, first_batch),
                     "username": username.strip()}
         try:

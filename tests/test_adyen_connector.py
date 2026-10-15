@@ -68,7 +68,16 @@ def test_download_errors(monkeypatch):
     monkeypatch.setattr(ad.urllib.request, "urlopen", refuse(404))
     assert ad.download("test", "M", 1, "u", "p") is None
     monkeypatch.setattr(ad.urllib.request, "urlopen", refuse(401))
-    with pytest.raises(ad.AdyenError, match="refused the report user"):
+    with pytest.raises(ad.AdyenError, match="did not accept the user name and password"):
+        ad.download("test", "M", 1, "u", "p")
+    monkeypatch.setattr(ad.urllib.request, "urlopen", refuse(403))
+    with pytest.raises(ad.AdyenError, match="Merchant Report Download role and access to merchant account M"):
+        ad.download("test", "M", 1, "u", "p")
+
+    def refuse_with_text(req, timeout=0):
+        raise urllib.error.HTTPError(req.full_url, 403, "x", {}, io.BytesIO(b"Not allowed for this merchant account"))
+    monkeypatch.setattr(ad.urllib.request, "urlopen", refuse_with_text)
+    with pytest.raises(ad.AdyenError, match="Adyen said: Not allowed for this merchant account"):
         ad.download("test", "M", 1, "u", "p")
     monkeypatch.setattr(ad.urllib.request, "urlopen", lambda req, timeout=0: io.BytesIO(SAMPLE))
     assert ad.download("live", "M", 134, "u", "p") == SAMPLE
