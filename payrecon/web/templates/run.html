@@ -7,6 +7,7 @@
 {{ proof | safe }}
 </section>
 <h2>Files</h2>
+{% if run.source_notes %}{% for n in run.source_notes %}<p class="muted" style="max-width:860px">{{ n }}</p>{% endfor %}{% endif %}
 <details class="inputs" {% if demo %}open{% endif %}><summary class="muted" style="margin:6px 0 8px">{{ run.files | length }} input file(s)</summary>
 <table><thead><tr><th>File</th><th>Detected as</th><th>Evidence</th></tr></thead><tbody>
 {% for f in run.files %}<tr><td>{% if not demo and user is defined and user and user.role == 'owner' %}<a href="{{ base }}/inputs/{{ f.name }}" title="download the file as the engine read it">{{ f.name }}</a>{% else %}{{ f.name }}{% endif %}</td><td>{{ f.label }}</td><td class="muted">{{ f.evidence }}</td></tr>{% endfor %}

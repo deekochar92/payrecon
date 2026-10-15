@@ -77,6 +77,13 @@ def _epoch(d: date) -> int:
 
 
 def fetch_report(key: str, start: date, end: date, wait_seconds: int = 240) -> bytes:
+    return fetch_report_info(key, start, end, wait_seconds)[0]
+
+
+def fetch_report_info(key: str, start: date, end: date, wait_seconds: int = 240) -> tuple[bytes, dict]:
+    """The report CSV plus what it covered: the interval Stripe actually ran (its data availability caps the end),
+    the date Stripe had data up to, and the number of rows. A month asked for before Stripe's data has caught up
+    comes back short or empty, and the caller shows that instead of a silent zero."""
     rt = _call(key, "GET", f"/reporting/report_types/{REPORT_TYPE}")
     avail_start, avail_end = rt.get("data_available_start", 0), rt.get("data_available_end", _epoch(end))
     s, e = max(_epoch(start), avail_start), min(_epoch(end), avail_end)
@@ -92,4 +99,20 @@ def fetch_report(key: str, start: date, end: date, wait_seconds: int = 240) -> b
         rr = _call(key, "GET", f"/reporting/report_runs/{rr['id']}")
     if rr.get("status") != "succeeded":
         raise StripeError(f"report run {rr.get('id')} is {rr.get('status')}: {rr.get('error') or 'try again in a minute'}")
-    return _call(key, "GET", rr["result"]["url"], raw=True)
+    data = _call(key, "GET", rr["result"]["url"], raw=True)
+    rows = max(0, len(data.decode("utf-8", "replace").splitlines()) - 1)
+    info = {"interval_start": datetime.fromtimestamp(s, timezone.utc).date().isoformat(),
+            "interval_end": datetime.fromtimestamp(e, timezone.utc).date().isoformat(),
+            "available_to": datetime.fromtimestamp(avail_end, timezone.utc).date().isoformat(),
+            "capped": e < _epoch(end), "rows": rows}
+    return data, info
+
+
+def coverage_note(info: dict, period: str) -> str:
+    """One sentence for the run page about what the Stripe report covered."""
+    s, e = date.fromisoformat(info["interval_start"]), date.fromisoformat(info["interval_end"])
+    note = f"Stripe's report for {period} covered {s:%-d %b} to {e:%-d %b %Y} and had {info['rows']} row(s)."
+    if info.get("capped"):
+        note += (f" Stripe had report data up to {date.fromisoformat(info['available_to']):%-d %b %Y} at the time: payouts after "
+                 f"that date are not in this run; run the month again once Stripe's data has caught up.")
+    return note

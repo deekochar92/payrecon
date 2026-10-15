@@ -134,12 +134,31 @@ def test_stripe_connector_storage_and_validation(app, monkeypatch):
         row = c.execute(select(connectors)).first()
     assert b"rk_test_abc123" not in row.secret and app.state.store.connector(1, "stripe")[0] == "rk_test_abc123"
     assert "Pull the Stripe payout report" in a.get("/").text
-    monkeypatch.setattr(st, "fetch_report", lambda key, start, end: open("tests/fixtures/stripe_test_mode_itemized.csv", "rb").read())
+    def pull(key, start, end):
+        data = open("tests/fixtures/stripe_test_mode_itemized.csv", "rb").read()
+        return data, {"interval_start": "2026-09-01", "interval_end": "2026-10-01", "available_to": "2026-10-08",
+                      "capped": False, "rows": 37}
+    monkeypatch.setattr(st, "fetch_report_info", pull)
     r = a.post("/runs", data={"period": "2026-09", "as_of": "2026-10-09", "stripe_fetch": "1"}, follow_redirects=False)
     assert r.status_code == 303
     run_id = r.headers["location"].rsplit("/", 1)[1]
     meta = app.state.store.run_meta(1, run_id)
     assert [f["kind"] for f in meta["files"]] == ["stripe"] and meta["stats"]["settlement_lines_in_period"] == 37
+    assert meta["source_notes"] == ["Stripe's report for 2026-09 covered 1 Sep to 1 Oct 2026 and had 37 row(s)."]
+    assert "had 37 row(s)" in a.get(f"/runs/{run_id}").text
+    fetched = [e for e in app.state.store.audit_entries(1) if e["action"] == "stripe_report_fetched"]
+    assert fetched and fetched[0]["details"]["rows"] == 37
+    # a month asked for before Stripe's data has caught up: the run says what was covered, instead of a silent zero
+    header = open("tests/fixtures/stripe_test_mode_itemized.csv", "rb").read().split(b"\n", 1)[0] + b"\n"
+    monkeypatch.setattr(st, "fetch_report_info", lambda key, start, end: (header, {
+        "interval_start": "2026-10-01", "interval_end": "2026-10-12", "available_to": "2026-10-12", "capped": True, "rows": 0}))
+    r = a.post("/runs", data={"period": "2026-10", "as_of": "2026-10-15", "stripe_fetch": "1"}, follow_redirects=False)
+    assert r.status_code == 303
+    page = a.get(r.headers["location"]).text
+    assert "covered 1 Oct to 12 Oct 2026 and had 0 row(s)" in page and "run the month again once Stripe" in page
+    # the pure note builder
+    assert st.coverage_note({"interval_start": "2026-10-01", "interval_end": "2026-10-12", "available_to": "2026-10-12",
+                             "capped": True, "rows": 0}, "2026-10").startswith("Stripe's report for 2026-10 covered 1 Oct to 12 Oct 2026")
     a.post("/settings/stripe", data={"remove": "1"})
     assert app.state.store.connector(1, "stripe") is None
 

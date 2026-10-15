@@ -1130,11 +1130,13 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
             conn = store.connector(tenant_id, "stripe")
             if not conn:
                 raise RunFailed("No Stripe connection: add a restricted key under Settings first.")
-            from .stripe import fetch_report
+            from .stripe import coverage_note, fetch_report_info
             try:
                 start, end = _period(period)
-                out.append((f"stripe_{period}.csv", fetch_report(conn[0], start, date.fromisoformat(as_of))))
-                store.log(tenant_id, user_id, "stripe_report_fetched", {"period": period})
+                data, info = fetch_report_info(conn[0], start, date.fromisoformat(as_of))
+                out.append((f"stripe_{period}.csv", data))
+                want.setdefault("source_notes", []).append(coverage_note(info, period))
+                store.log(tenant_id, user_id, "stripe_report_fetched", {"period": period, **info})
             except Exception as e:   # noqa: BLE001 - shown to the user, logged
                 store.log(tenant_id, user_id, "stripe_report_failed", {"period": period, "error": str(e)}, ok=False)
                 raise RunFailed(f"Stripe report failed: {e}")
@@ -1168,7 +1170,8 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
         if not saved:
             raise RunFailed("Choose at least one file.")
         try:
-            meta = store.create_run(tenant_id, user_id, period, as_of, saved)
+            meta = store.create_run(tenant_id, user_id, period, as_of, saved,
+                                    {"source_notes": payload["source_notes"]} if payload.get("source_notes") else None)
         except ValueError as e:
             store.log(tenant_id, user_id, "run_failed", {"period": period, "error": str(e)}, ok=False)
             raise RunFailed(str(e), {"detections": detections_of(saved)})
