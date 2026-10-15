@@ -1406,8 +1406,7 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
         done, error, statuses = 0, None, set()
         for bid, b in todo:
             try:
-                body = ex.journal_entry_body(b.entry, cfg.memorial_journal, bid, gl_ids, res.period_end,
-                                             processed=bool(settings.get("process_on_book")))
+                body = ex.journal_entry_body(b.entry, cfg.memorial_journal, bid, gl_ids, res.period_end)
                 result = client.book_entry(division, body)
             except ex.ExactError as e:
                 store.log(u.tenant_id, u.id, "booking_failed", {"run": run_id, "break": bid, "error": str(e)}, ok=False)
@@ -1725,8 +1724,7 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
         return resp
 
     @app.post("/settings/exact")
-    def settings_exact(request: Request, division: str = Form(""), remove: str = Form(""), refresh_accounts: str = Form(""),
-                       process_on_book: str = Form("")):
+    def settings_exact(request: Request, division: str = Form(""), remove: str = Form(""), refresh_accounts: str = Form("")):
         u = owner(request)
         if remove:
             store.set_connector(u.tenant_id, u.id, "exact", None, {})
@@ -1734,7 +1732,6 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
         client, settings = exact_client(u.tenant_id)
         if not client:
             return settings_page(request, u, error="Exact Online is not connected.")
-        settings["process_on_book"] = bool(process_on_book)
         if division:
             if int(division) not in {d["code"] for d in settings.get("divisions", [])}:
                 return settings_page(request, u, error="Unknown administration.")

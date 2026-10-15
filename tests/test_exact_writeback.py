@@ -144,23 +144,29 @@ def test_without_exact_the_run_page_points_to_settings(tmp_path):
     assert "not connected" in c.post(f"/runs/{run_id}/book").text
 
 
-def test_process_on_book_setting_asks_exact_for_status_50(tmp_path, monkeypatch):
+def test_bookings_are_posted_as_open_entries(tmp_path, monkeypatch):
+    """Exact ignored Status 50 on POST in the trial (2026-10-15: five entries asked for as processed landed as "To
+    process"), so the switch is gone: entries are posted without a status and the notice reports what Exact said."""
     app, c = connected_app(tmp_path, monkeypatch)
     posts = []
 
     def urlopen(req, timeout=0):
         if req.get_method() == "POST":
             posts.append(json.loads(req.data))
-            return io.BytesIO(json.dumps({"d": {"EntryID": "e-1", "EntryNumber": 26000101, "Status": 50}}).encode())
+            return io.BytesIO(json.dumps({"d": {"EntryID": "e-1", "EntryNumber": 26000101, "Status": 20}}).encode())
         return io.BytesIO(b'{"d":{"results":[]}}')
     monkeypatch.setattr(ex.urllib.request, "urlopen", urlopen)
-    c.post("/settings/exact", data={"process_on_book": "1"})
-    assert app.state.store.connector(1, "exact")[1]["process_on_book"] is True
-    assert 'name="process_on_book" value="1" checked' in c.get("/settings").text
+    assert "process_on_book" not in c.get("/settings").text and "land in Exact as open bookings" in c.get("/settings").text
     run_id = c.post("/runs/synthetic", data={"seed": "3"}, follow_redirects=False).headers["location"].rsplit("/", 1)[1]
     b = next(b for b in json.loads(app.state.store.get_blob(1, run_id, "breaks.json"))["breaks"] if b["entry"])
     c.post(f"/runs/{run_id}/decide", data={"break_id": b["id"], "action": "confirm"})
     r = c.post(f"/runs/{run_id}/book")
-    assert posts and posts[0]["Status"] == 50 and "Exact reports them as processed" in r.text
-    c.post("/settings/exact", data={})                                        # unticked: back to open bookings
-    assert app.state.store.connector(1, "exact")[1]["process_on_book"] is False
+    assert posts and "Status" not in posts[0] and "Exact reports them as open" in r.text
+    # a workspace that still carries the old flag from before books the same way
+    tokens, settings = app.state.store.connector(1, "exact")
+    app.state.store.set_connector(1, 1, "exact", tokens, {**settings, "process_on_book": True})
+    posts.clear()
+    b2 = [x for x in json.loads(app.state.store.get_blob(1, run_id, "breaks.json"))["breaks"] if x["entry"]][1]
+    c.post(f"/runs/{run_id}/decide", data={"break_id": b2["id"], "action": "confirm"})
+    c.post(f"/runs/{run_id}/book")
+    assert posts and "Status" not in posts[0]
