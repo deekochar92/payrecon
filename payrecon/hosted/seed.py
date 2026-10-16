@@ -92,7 +92,9 @@ def seed_sandbox(key: str, label: str | None = None, n_payments: int = PAYMENTS_
         refunds += 1
     return {"label": label, "already": False, "payments": len(created), "gbp": sum(p["currency"] == "gbp" for p in payments),
             "refunds": refunds, "refunds_of_earlier": bool(refundable), "dispute": not earlier,
-            "payout_schedule": schedule.get("interval"), "account": acct.get("id")}
+            "payout_schedule": schedule.get("interval"), "account": acct.get("id"),
+            "payouts_enabled": acct.get("payouts_enabled", True),
+            "payouts_disabled_reason": (acct.get("requirements") or {}).get("disabled_reason")}
 
 
 def describe(r: dict) -> str:
@@ -109,4 +111,9 @@ def describe(r: dict) -> str:
     if r.get("payout_schedule") and r["payout_schedule"] != "daily":
         text += (f"; the sandbox's payout schedule is {r['payout_schedule']}, not daily, so change it in the Stripe "
                  f"Dashboard (Settings > Payouts) or the report will not list them")
+    if r.get("payouts_enabled") is False:
+        reason = r.get("payouts_disabled_reason") or "no reason given"
+        text += (f". Stripe has payouts switched off for this sandbox ({reason}): the money stays in the available balance, "
+                 f"no automatic payout happens and the payout report stays empty. Open the task banner in the Stripe "
+                 f"Dashboard (Balances > View task) and complete it; payouts resume with the next daily cycle")
     return text + "."

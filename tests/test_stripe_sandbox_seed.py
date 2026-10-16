@@ -24,8 +24,8 @@ def test_plan_and_keys_match_the_script():
 class FakeStripe:
     """Records every call; answers like a sandbox that already holds two seeded, refundable payments."""
 
-    def __init__(self, earlier=True, fail=None):
-        self.calls, self.earlier, self.fail = [], earlier, fail
+    def __init__(self, earlier=True, fail=None, account=None):
+        self.calls, self.earlier, self.fail, self.account = [], earlier, fail, account or {}
         self.pis = [{"id": "pi_old1", "amount": 5000, "currency": "eur", "status": "succeeded",
                      "metadata": {"payrecon_seed": "1", "order_id": "ORD-2026091201", "run": "2026-09-12"}},
                     {"id": "pi_old2", "amount": 9000, "currency": "eur", "status": "succeeded",
@@ -38,7 +38,7 @@ class FakeStripe:
         if path == "/payment_intents" and method == "GET":
             return {"data": self.pis}
         if path == "/account":
-            return {"id": "acct_1", "settings": {"payouts": {"schedule": {"interval": "daily"}}}}
+            return {"id": "acct_1", "settings": {"payouts": {"schedule": {"interval": "daily"}}}, **self.account}
         if path == "/payment_intents":
             pi = {"id": f"pi_new{len(self.calls)}", "amount": params["amount"], "currency": params["currency"],
                   "status": "succeeded", "metadata": params["metadata"]}
@@ -106,3 +106,17 @@ def test_settings_button_only_in_test_mode_and_reports_the_result(app, monkeypat
     monkeypatch.setattr(seed, "_call", FakeStripe(fail="HTTP 403: This API key does not have the required permissions"))
     r = a.post("/settings/stripe/seed")
     assert "cannot create payments" in r.text and "sk_test_" in r.text
+
+
+def test_seed_warns_when_stripe_has_payouts_switched_off(monkeypatch):
+    """2026-10-16: the sandbox had 2,023.15 available and no payout since 29 Sep; Stripe had paused payouts behind a
+    'we need additional information' task. The seed notice now says so instead of promising a payout tomorrow."""
+    fake = FakeStripe(account={"payouts_enabled": False, "requirements": {"disabled_reason": "requirements.past_due"}})
+    monkeypatch.setattr(seed, "_call", fake)
+    r = seed.seed_sandbox("sk_test_x", label="2026-10-16")
+    assert r["payouts_enabled"] is False and r["payouts_disabled_reason"] == "requirements.past_due"
+    text = seed.describe(r)
+    assert "payouts switched off for this sandbox (requirements.past_due)" in text and "View task" in text
+    ok = FakeStripe(account={"payouts_enabled": True})
+    monkeypatch.setattr(seed, "_call", ok)
+    assert "switched off" not in seed.describe(seed.seed_sandbox("sk_test_x", label="2026-10-17"))
