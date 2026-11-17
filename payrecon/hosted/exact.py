@@ -83,8 +83,9 @@ def _token_request(form: dict) -> dict:
         raise ExactError(f"token request refused: HTTP {e.code}: {e.read().decode(errors='replace')[:300]}") from None
     except urllib.error.URLError as e:
         raise ExactError(f"cannot reach Exact Online: {e.reason}") from None
+    now = int(time.time())
     return {"access_token": tok["access_token"], "refresh_token": tok["refresh_token"],
-            "expires_at": int(time.time()) + int(tok.get("expires_in", 600)) - 30}
+            "expires_at": now + int(tok.get("expires_in", 600)) - 30, "issued_at": now}
 
 
 def exchange_code(code: str, redirect_uri: str) -> dict:
@@ -93,10 +94,30 @@ def exchange_code(code: str, redirect_uri: str) -> dict:
                            "client_id": c["client_id"], "client_secret": c["client_secret"]})
 
 
+EXPIRED_TEXT = ("The Exact Online connection has expired: Exact ends a connection that has not been used for 30 days. "
+                "Reconnect under Settings > Exact Online; the administration and the chart of accounts are kept.")
+KEEPALIVE_AFTER = 7 * 86400          # refresh a connection nobody used for a week; Exact's refresh token lives 30 days
+
+
+class ExactExpired(ExactError):
+    """The refresh token is no longer accepted: only a person logging in at Exact again brings the connection back."""
+
+
 def refresh(tokens: dict) -> dict:
     c = config()
-    return _token_request({"grant_type": "refresh_token", "refresh_token": tokens["refresh_token"],
-                           "client_id": c["client_id"], "client_secret": c["client_secret"]})
+    try:
+        return _token_request({"grant_type": "refresh_token", "refresh_token": tokens["refresh_token"],
+                               "client_id": c["client_id"], "client_secret": c["client_secret"]})
+    except ExactError as e:
+        text = str(e).lower()
+        if "http 400" in text and ("refresh token" in text or "invalid_grant" in text):
+            raise ExactExpired(EXPIRED_TEXT) from None
+        raise
+
+
+def issued_at(tokens: dict) -> int:
+    """When the stored tokens were issued (tokens from before `issued_at` existed: ten minutes before they expire)."""
+    return int(tokens.get("issued_at") or tokens.get("expires_at", 0) - 570)
 
 
 # ---------------------------------------------------------------- client
@@ -104,13 +125,22 @@ class Exact:
     """Thin OData client. `save(tokens)` is called after every refresh: Exact's refresh tokens are single-use,
     so a token that is not persisted immediately is a lost connection."""
 
-    def __init__(self, tokens: dict, save, base: str | None = None):
-        self.tokens, self.save, self.base = dict(tokens), save, base or config()["base"]
+    def __init__(self, tokens: dict, save, base: str | None = None, on_expired=None):
+        self.tokens, self.save, self.base, self.on_expired = dict(tokens), save, base or config()["base"], on_expired
+
+    def renew(self) -> None:
+        """A new token pair now, persisted at once. ExactExpired when Exact no longer accepts the refresh token."""
+        try:
+            self.tokens = refresh(self.tokens)
+        except ExactExpired:
+            if self.on_expired:
+                self.on_expired()
+            raise
+        self.save(self.tokens)
 
     def _ensure_token(self) -> str:
         if self.tokens.get("expires_at", 0) <= int(time.time()):
-            self.tokens = refresh(self.tokens)
-            self.save(self.tokens)
+            self.renew()
         return self.tokens["access_token"]
 
     def get(self, path: str, params: dict | None = None) -> list[dict]:

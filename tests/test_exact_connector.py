@@ -235,3 +235,80 @@ def test_connect_without_server_config_explains(tmp_path, monkeypatch):
     c = _signup(app)
     assert "registration pending" in c.get("/settings").text
     assert "not configured on this server" in c.get("/connect/exact").text
+
+
+def _expired_urlopen(req, timeout=0):
+    body = (b'{"error":"invalid_request","error_description":"The refresh token expired at 11\\/14\\/2026 9:04:35 PM '
+            b'and it is now 11\\/17\\/2026 8:15:45 PM."}')
+    raise urllib.error.HTTPError(req.full_url, 400, "Bad Request", {}, io.BytesIO(body))
+
+
+def test_expired_refresh_token_says_reconnect_and_keepalive_prevents_it(tmp_path, env, monkeypatch):
+    """2026-11-17: the trial connection lapsed after 30 days without a run (Exact's own words are in the fake). The
+    run now says to reconnect, Settings shows it, a reconnect keeps the administration and the chart, and the
+    scheduler renews a token pair older than a week so an idle connection no longer lapses."""
+    from datetime import datetime, timezone
+    from payrecon.hosted import schedule as sch
+    from payrecon.hosted.mail import Mailer
+    sent = []
+    app = create_hosted_app(f"sqlite:///{tmp_path}/t.db", SECRET, mailer=Mailer(transport=sent.append))
+    store = app.state.store
+    c = _signup(app)
+    old = {"access_token": "at", "refresh_token": "rt-old", "expires_at": int(time.time()) - 40 * 86400}
+    settings = {"division": 778, "divisions": [{"code": 777, "name": "Acme BV"}, {"code": 778, "name": "Acme Holding"}],
+                "user": "Fin Person", "connected": "2026-10-11", "gl_accounts": [{"code": "1105", "description": "Stripe", "id": "g"}]}
+    store.set_connector(1, 1, "exact", json.dumps(old), settings)
+    # a run that reads the ledger: Exact refuses the refresh, the user is told what to do
+    monkeypatch.setattr(ex.urllib.request, "urlopen", _expired_urlopen)
+    page = c.post("/runs", data={"period": "2026-10", "as_of": "2026-11-17", "exact_fetch": "1"}).text
+    assert "Exact Online connection has expired" in page and "Reconnect under Settings" in page and "invalid_request" not in page
+    assert store.connector(1, "exact")[1]["expired"] and any(e["action"] == "exact_connection_expired" for e in store.audit_entries(1))
+    assert [a["kind"] for a in store.alerts(1)] == ["connection_expired"]
+    page = c.get("/settings").text
+    assert "The connection to Exact Online expired on" in page and 'href="/connect/exact">Reconnect</a>' in page
+    # the scheduler does not hammer an expired connection, and does not raise the alert twice
+    done = sch.tick(store, datetime(2026, 11, 18, 9, tzinfo=timezone.utc))
+    assert done["renewed"] == [] and done["errors"] == [] and len(store.alerts(1)) == 1
+    # reconnect: same administration and chart, the expired mark is gone
+    r = c.get("/connect/exact", follow_redirects=False)
+    state = urllib.parse.parse_qs(urllib.parse.urlsplit(r.headers["location"]).query)["state"][0]
+    monkeypatch.setattr(ex, "exchange_code", lambda code, redirect: {"access_token": "at2", "refresh_token": "rt2",
+                                                                     "expires_at": int(time.time()) + 600, "issued_at": int(time.time())})
+    monkeypatch.setattr(ex.Exact, "me", lambda self: {"CurrentDivision": 777, "FullName": "Fin Person"})
+    monkeypatch.setattr(ex.Exact, "divisions", lambda self, cur: settings["divisions"])
+    assert c.get(f"/connect/exact/callback?code=abc&state={state}", follow_redirects=False).status_code == 303
+    tokens, now_settings = store.connector(1, "exact")
+    assert json.loads(tokens)["refresh_token"] == "rt2" and now_settings["division"] == 778
+    assert now_settings["gl_accounts"] == settings["gl_accounts"] and "expired" not in now_settings
+    # keep-alive: fresh tokens are left alone, a pair older than a week is renewed and saved
+    calls = []
+
+    def renew(req, timeout=0):
+        calls.append(urllib.parse.parse_qs(req.data.decode()))
+        return io.BytesIO(json.dumps({"access_token": "at3", "refresh_token": "rt3", "expires_in": 600}).encode())
+    monkeypatch.setattr(ex.urllib.request, "urlopen", renew)
+    assert sch.tick(store, datetime.now(timezone.utc))["renewed"] == [] and calls == []
+    week_later = datetime.fromtimestamp(time.time() + 8 * 86400, timezone.utc)
+    assert sch.tick(store, week_later)["renewed"] == [1]
+    assert calls[0]["grant_type"] == ["refresh_token"] and calls[0]["refresh_token"] == ["rt2"]
+    assert json.loads(store.connector(1, "exact")[0])["refresh_token"] == "rt3"
+    assert any(e["action"] == "exact_connection_renewed" for e in store.audit_entries(1))
+    # a connection that lapses while nobody is looking: one alert, one email, from the scheduler
+    monkeypatch.setattr(ex.urllib.request, "urlopen", _expired_urlopen)
+    sent.clear()
+    for a in store.alerts(1):
+        c.post(f"/alerts/{a['id']}/seen", follow_redirects=False)
+    much_later = datetime.fromtimestamp(time.time() + 40 * 86400, timezone.utc)
+    done = sch.tick(store, much_later)
+    assert done["emails"] == 1 and "has expired" in sent[0].get_content() and store.connector(1, "exact")[1]["expired"]
+    assert sch.tick(store, much_later)["emails"] == 0
+
+
+def test_other_token_errors_are_not_called_expired(env, monkeypatch):
+    def down(req, timeout=0):
+        raise urllib.error.HTTPError(req.full_url, 503, "x", {}, io.BytesIO(b"maintenance"))
+    monkeypatch.setattr(ex.urllib.request, "urlopen", down)
+    with pytest.raises(ex.ExactError) as e:
+        ex.refresh({"refresh_token": "rt"})
+    assert not isinstance(e.value, ex.ExactExpired) and "HTTP 503" in str(e.value)
+    assert ex.issued_at({"expires_at": 1000}) == 430 and ex.issued_at({"expires_at": 1000, "issued_at": 5}) == 5

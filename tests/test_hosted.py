@@ -273,7 +273,7 @@ def test_schedule_tick_creates_draft_and_alerts_once(app, monkeypatch):
     assert len(done["drafts"]) == 1 and done["checks"] == [(1, 0)]
     draft_id = done["drafts"][0]
     # same day again: nothing is repeated
-    assert sch.tick(store, datetime(2026, 10, 3, 18, tzinfo=timezone.utc), fetch) == {"drafts": [], "checks": [], "errors": [], "emails": 0}
+    assert sch.tick(store, datetime(2026, 10, 3, 18, tzinfo=timezone.utc), fetch) == {"drafts": [], "checks": [], "errors": [], "emails": 0, "renewed": []}
     meta = store.run_meta(1, draft_id)
     assert meta["draft"] and meta["period"] == "2026-09" and meta["created"]
     page = a.get("/").text

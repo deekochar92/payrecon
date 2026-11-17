@@ -176,7 +176,20 @@ def tick(store, now: datetime | None = None, fetch=None) -> dict:
     fetch = fetch or fetch_report
     now = now or datetime.now(timezone.utc)
     today = now.date()
-    done = {"drafts": [], "checks": [], "errors": [], "emails": 0}
+    done = {"drafts": [], "checks": [], "errors": [], "emails": 0, "renewed": []}
+    keepalive = getattr(store, "exact_keepalive", None)
+    for tid in (store.connector_tenants("exact") if keepalive else []):
+        try:
+            was_expired = bool((store.connector(tid, "exact") or (None, {}))[1].get("expired"))
+            outcome = keepalive(tid, int(now.timestamp()))
+            if outcome == "renewed":
+                done["renewed"].append(tid)
+            elif outcome == "expired" and not was_expired:      # tell the workspace once, by email too
+                from .exact import EXPIRED_TEXT
+                done["emails"] += notify(store, tid, [EXPIRED_TEXT])
+        except Exception as e:  # noqa: BLE001 - one tenant's failure must not stop the others
+            done["errors"].append((tid, str(e)))
+            store.log(tid, None, "schedule_failed", {"error": str(e)}, ok=False)
     for sch in store.schedules_due(today):
         tid = sch["tenant_id"]
         messages = []

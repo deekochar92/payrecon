@@ -62,6 +62,7 @@
 
 <h2>Exact Online connection</h2>
 {% if exact %}
+{% if exact.expired %}<div class="error">The connection to Exact Online expired on {{ exact.expired }}: Exact ends a connection that has not been used for 30 days. <a href="/connect/exact">Reconnect</a> (you log in at Exact once more; the administration and the chart of accounts below are kept).</div>{% endif %}
 <form class="card" method="post" action="/settings/exact" style="max-width:640px">
   <p>Connected as <b>{{ exact.user }}</b> since {{ exact.connected }}. The ledger for a period is read from the API at run time; no export needed. Entries booked from a run land in Exact as open bookings ("To process"), whatever is asked of the API: a person processes them there.</p>
   <label for="division">Administration</label>
@@ -70,6 +71,7 @@
   <button type="submit" name="refresh_accounts" value="1" class="secondary">Load chart of accounts</button>
   <button type="submit" name="remove" value="1" class="secondary">Disconnect</button>
   {% if exact.gl_accounts %}<p class="muted">{{ exact.gl_accounts | length }} GL accounts loaded; the account fields above suggest them.</p>{% endif %}
+  <p class="muted">payrecon renews the connection by itself every week, so it does not lapse while nobody runs a month. <a href="/connect/exact">Reconnect</a> logs in at Exact again without losing these settings.</p>
 </form>
 {% if exact.gl_accounts %}<datalist id="gl">{% for a in exact.gl_accounts %}<option value="{{ a.code }}">{{ a.description }}</option>{% endfor %}</datalist>{% endif %}
 {% elif exact_configured %}

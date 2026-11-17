@@ -15,6 +15,7 @@ import os
 import re
 import secrets
 import tempfile
+import time
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -725,6 +726,11 @@ class Store:
                                                     settings_json=json.dumps(settings)))
             if audit:
                 self._audit(c, tenant_id, user_id, "connector_saved" if secret else "connector_removed", {"psp": psp})
+
+    def connector_tenants(self, psp: str) -> list[int]:
+        """Every tenant with this connector, for work the scheduler does whether or not a schedule is switched on."""
+        with self.engine.begin() as c:
+            return [r.tenant_id for r in c.execute(select(connectors.c.tenant_id).where(connectors.c.psp == psp)).all()]
 
     def connector(self, tenant_id: int, psp: str) -> tuple[str, dict] | None:
         with self.engine.begin() as c:
@@ -1634,7 +1640,36 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
 
         def save(t):
             store.set_connector(tenant_id, None, "exact", json.dumps(t), settings, audit=False)
-        return ex.Exact(tokens, save), settings
+
+        def expired():
+            if not settings.get("expired"):
+                settings["expired"] = date.today().isoformat()
+                store.set_connector(tenant_id, None, "exact", json.dumps(tokens), settings, audit=False)
+                store.log(tenant_id, None, "exact_connection_expired", {}, ok=False)
+                store.add_alert(tenant_id, {"kind": "connection_expired", "key": f"exact_expired:{settings['expired']}",
+                                            "message": ex.EXPIRED_TEXT})
+        return ex.Exact(tokens, save, on_expired=expired), settings
+
+    def exact_keepalive(tenant_id: int, now: int | None = None) -> str:
+        """Keeps a connection nobody uses from lapsing: Exact drops a refresh token after 30 days without use, so a
+        token pair older than a week is renewed. Returns what happened: fresh, renewed, expired, failed or none."""
+        client, settings = exact_client(tenant_id)
+        if not client:
+            return "none"
+        if settings.get("expired"):
+            return "expired"
+        if (now or int(time.time())) - ex.issued_at(client.tokens) < ex.KEEPALIVE_AFTER:
+            return "fresh"
+        try:
+            client.renew()
+        except ex.ExactExpired:
+            return "expired"
+        except ex.ExactError as e:           # Exact unreachable: the next pass tries again
+            store.log(tenant_id, None, "exact_keepalive_failed", {"error": str(e)}, ok=False)
+            return "failed"
+        store.log(tenant_id, None, "exact_connection_renewed", {})
+        return "renewed"
+    store.exact_keepalive = exact_keepalive
 
     def exact_gl_ids(tenant_id: int, client, settings: dict) -> dict[str, str]:
         """code -> guid from the cached chart of accounts; loads and caches it on first use."""
@@ -1715,6 +1750,11 @@ def create_hosted_app(database_url: str | None = None, secret: str | None = None
             divisions = client.divisions(current)
             settings = {"division": current, "divisions": divisions, "user": me.get("FullName") or me.get("UserName"),
                         "connected": date.today().isoformat()}
+            before = store.connector(u.tenant_id, "exact")       # a reconnect keeps the administration and its chart
+            if before and before[1].get("division") in {d["code"] for d in divisions}:
+                settings["division"] = before[1]["division"]
+                if before[1].get("gl_accounts"):
+                    settings["gl_accounts"] = before[1]["gl_accounts"]
         except ex.ExactError as e:
             store.log(u.tenant_id, u.id, "exact_connect_failed", {"error": str(e)}, ok=False)
             return settings_page(request, u, error=f"Exact Online did not connect: {e}")

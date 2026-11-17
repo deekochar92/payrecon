@@ -10,6 +10,14 @@ Requires-Dist: python-multipart>=0.0.9
 Requires-Dist: openpyxl>=3.1
 Provides-Extra: export
 Provides-Extra: web
+Provides-Extra: hosted
+Requires-Dist: sqlalchemy>=2.0; extra == "hosted"
+Requires-Dist: psycopg[binary]>=3.1; extra == "hosted"
+Requires-Dist: cryptography>=41; extra == "hosted"
+Requires-Dist: anthropic>=1.0; extra == "hosted"
 Provides-Extra: dev
 Requires-Dist: pytest; extra == "dev"
 Requires-Dist: httpx; extra == "dev"
+Requires-Dist: sqlalchemy>=2.0; extra == "dev"
+Requires-Dist: psycopg[binary]>=3.1; extra == "dev"
+Requires-Dist: cryptography>=41; extra == "dev"
